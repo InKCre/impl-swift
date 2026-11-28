@@ -51,9 +51,24 @@ public enum FileExtractor {
         return files.sorted { $0.path < $1.path }
     }
 
+    /// 只有提取范围能确定正文类型时，才可单凭上次修订跳过提取。
     public static func observe(_ url: URL, peer: UUID, previous: FileRevision? = nil) throws
         -> FileObservation
     {
+        try observe(url, peer: peer, previousRevision: previous, previousBodyResolver: nil)
+    }
+
+    static func observe(_ url: URL, peer: UUID, previousRecord: FileRecord?) throws
+        -> FileObservation
+    {
+        try observe(
+            url, peer: peer, previousRevision: previousRecord?.metadata.revision,
+            previousBodyResolver: previousRecord?.bodyResolver)
+    }
+
+    private static func observe(
+        _ url: URL, peer: UUID, previousRevision: FileRevision?, previousBodyResolver: String?
+    ) throws -> FileObservation {
         try Task.checkCancellation()
         guard let format = format(for: url) else { throw PeerError.invalid("不支持的文件格式。") }
         var metadata = FileMetadata(
@@ -85,9 +100,20 @@ public enum FileExtractor {
             let data = try handle.read(upToCount: maximumInputBytes + 1) ?? Data()
             guard data.count <= maximumInputBytes else { throw PeerError.invalid("文件超过 64 MiB。") }
             let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            let unchanged =
-                previous?.sha256 == digest && previous?.extractor == LocalFilesContract.extractor
-            let text = unchanged ? nil : try extract(data, format: format)
+            let scope =
+                switch format {
+                case "docx": "main_document"
+                case "pdf": "text_layer"
+                default: "text"
+                }
+            // 失败后 format 记录当前文件类型。多个正文类型共用 text 范围，由 resolver 区分。
+            let matchingBody =
+                previousBodyResolver.map { $0 == bodyResolver(for: format) } ?? (scope != "text")
+            let reuseRevision =
+                previousRevision?.sha256 == digest
+                && previousRevision?.extractor == LocalFilesContract.extractor
+                && previousRevision?.scope == scope && matchingBody
+            let text = reuseRevision ? nil : try extract(data, format: format)
             if let text, text.utf8.count > maximumTextBytes {
                 throw PeerError.invalid("提取文字超过 8 MiB。")
             }
@@ -102,13 +128,11 @@ public enum FileExtractor {
             else { throw PeerError.needsAction("文件仍在变化，等待重新读取。") }
             try Task.checkCancellation()
             metadata.revision =
-                unchanged
-                ? previous
+                reuseRevision
+                ? previousRevision
                 : FileRevision(
                     sha256: digest,
-                    extractor: LocalFilesContract.extractor, extracted_at: Date(),
-                    scope: format == "docx"
-                        ? "main_document" : format == "pdf" ? "text_layer" : "text")
+                    extractor: LocalFilesContract.extractor, extracted_at: Date(), scope: scope)
             return FileObservation(metadata: metadata, content: text)
         } catch is CancellationError { throw CancellationError() } catch {
             metadata.issue = error.localizedDescription

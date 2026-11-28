@@ -122,10 +122,41 @@ func fileFixtures(_ directory: URL) throws {
         if file.pathExtension == "docx" {
             #expect(observation.metadata.revision?.scope == "main_document")
         }
+        if file.pathExtension == "pdf" || file.pathExtension == "docx" {
+            let cached = try FileExtractor.observe(
+                file, peer: peer, previous: observation.metadata.revision)
+            #expect(cached.content == nil && cached.metadata.issue == nil)
+            #expect(cached.metadata.revision == observation.metadata.revision)
+        }
         let serialized = try FileJSON.encode(observation.metadata)
         #expect(
             try FileJSON.decode(FileMetadata.self, serialized).identity
                 == observation.metadata.identity)
+    }
+}
+
+@Test(arguments: ["pdf", "html"])
+func renamedFileWithUnchangedBytesRequiresCompatibleExtraction(_ format: String) throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let plainURL = directory.appendingPathComponent("note.txt")
+    let renamedURL = directory.appendingPathComponent("note.\(format)")
+    try Data("<main></main><script>bootstrap()</script>".utf8).write(to: plainURL)
+    let peer = UUID()
+    let original = try FileExtractor.observe(plainURL, peer: peer)
+    let revision = try #require(original.metadata.revision)
+    var metadata = original.metadata
+    metadata.format = format
+    let previous = FileRecord(id: 1, metadata: metadata, bodyID: 2)
+    try FileManager.default.moveItem(at: plainURL, to: renamedURL)
+    for observation in [
+        try FileExtractor.observe(renamedURL, peer: peer, previousRecord: previous),
+        try FileExtractor.observe(renamedURL, peer: peer, previous: revision),
+    ] {
+        #expect(observation.metadata.issue != nil)
+        #expect(observation.metadata.revision == nil)
+        #expect(observation.content == nil)
     }
 }
 
@@ -214,6 +245,37 @@ func nativeSourceUpdatesCurrentGraphAndPreservesFailedAndDeletedBodies() async t
     _ = try await DirectoryScanner.scan(source: source, repository: repository)
     records = try await repository.records(source: source)
     #expect(records.first { $0.id == note.id }?.name == "renamed.md")
+    let plainText = try #require(records.first { $0.name == "note.txt" })
+    let plainBody = try #require(try await repository.content(for: plainText))
+    let plainRevision = try #require(plainText.metadata.revision)
+    let plainURL = directory.appendingPathComponent("note.txt")
+    let renamedPDF = directory.appendingPathComponent("renamed.pdf")
+    try FileManager.default.moveItem(at: plainURL, to: renamedPDF)
+    for attempt in 1...3 {
+        let scan = try await DirectoryScanner.scan(source: source, repository: repository)
+        #expect(scan.errors == 1, "第 \(attempt) 次扫描")
+        let renamed = try #require(
+            try await repository.records(source: source).first { $0.id == plainText.id })
+        #expect(
+            URL(fileURLWithPath: renamed.path).resolvingSymlinksInPath()
+                == renamedPDF.resolvingSymlinksInPath())
+        #expect(renamed.metadata.format == "pdf")
+        #expect(renamed.metadata.issue != nil, "第 \(attempt) 次扫描")
+        #expect(renamed.bodyID == plainText.bodyID)
+        #expect(try await repository.content(for: renamed) == plainBody)
+        #expect(renamed.metadata.revision == plainRevision)
+        if attempt == 2 {
+            // 模拟旧缓存逻辑已误清除 PDF 错误的存量记录。
+            var stale = renamed.metadata
+            stale.issue = nil
+            try await pool.query(
+                "UPDATE inkcre.blocks SET content=\(try FileJSON.encode(stale)) WHERE id=\(renamed.id)"
+            )
+        }
+    }
+    try FileManager.default.moveItem(at: renamedPDF, to: plainURL)
+    #expect(try await DirectoryScanner.scan(source: source, repository: repository).errors == 0)
+    records = try await repository.records(source: source)
     let pdf = try #require(records.first { $0.name == "note.pdf" })
     let pdfText = try await repository.content(for: pdf)
     try Data("broken pdf".utf8).write(
@@ -290,13 +352,13 @@ func nativeSourceUpdatesCurrentGraphAndPreservesFailedAndDeletedBodies() async t
     try Data("已收入正文".utf8).write(to: url)
     let target = ConnectionTarget(host: "unused.invalid", database: "unused", username: "unused")
     let original = try FileExtractor.observe(url, peer: target.peerID)
-    let unchanged = try FileExtractor.observe(
-        url, peer: target.peerID, previous: original.metadata.revision)
     let record = FileRecord(id: 1, metadata: original.metadata, bodyID: 2)
+    let unchanged = try FileExtractor.observe(url, peer: target.peerID, previousRecord: record)
     let source = DirectorySource(
         id: 1, config: DirectoryConfig(peer: target.peerID, path: folder.path), block: 3,
         state: DirectoryState())
     #expect(unchanged.content == nil && !unchanged.changes(original.metadata))
+    #expect(unchanged.metadata.revision == original.metadata.revision)
     try await LocalFilesRepository(target: target, password: "unused", database: PeerDatabase())
         .save(
             unchanged, replacing: record, source: source)
