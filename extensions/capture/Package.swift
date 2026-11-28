@@ -23,6 +23,6 @@ let package = Package(
                 "Capture", .product(name: "PeerCore", package: "PeerCore"),
                 .product(name: "PeerMacUI", package: "PeerCore"),
                 .product(name: "InKCreLogoAssets", package: "ui"),
-            ], resources: [.copy("Resources/Brand")]),
+            ]),
     ]
 )
