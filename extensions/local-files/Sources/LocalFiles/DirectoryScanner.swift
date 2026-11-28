@@ -8,10 +8,77 @@ public struct ScanProgress: Sendable {
 }
 
 public enum DirectoryScanner {
+    /// The caller must await the scan, including publication of any claimed Job's outcome.
+    public static func run(
+        source: DirectorySource, repository: LocalFilesRepository, pendingJobs: [Int],
+        progress: @escaping @Sendable (ScanProgress) async -> Void = { _ in }
+    ) async throws -> DirectoryState {
+        for id in pendingJobs {
+            try Task.checkCancellation()
+            // Keep the claim receipt if cancellation races with the claim transaction's commit.
+            let claimed = try await Task { try await repository.claim(id, source: source) }.value
+            if let claimed {
+                return try await run(
+                    claimed, source: source, repository: repository, progress: progress)
+            }
+        }
+        return try await scan(source: source, repository: repository, progress: progress)
+    }
+
+    private static func run(
+        _ job: SourceJob, source: DirectorySource, repository: LocalFilesRepository,
+        progress: @escaping @Sendable (ScanProgress) async -> Void
+    ) async throws -> DirectoryState {
+        let timeout = PeerError.needsAction("扫描已超时。")
+        let (status, result): (SourceJob.TerminalStatus, Result<DirectoryState, any Error>) =
+            await withThrowingTaskGroup(of: DirectoryState.self) { group in
+                group.addTask {
+                    let state = try await scan(
+                        source: source, repository: repository, job: job, progress: progress)
+                    try Task.checkCancellation()
+                    if Date() >= job.deadline { throw timeout }
+                    return state
+                }
+                group.addTask {
+                    try await Task.sleep(for: .seconds(job.deadline.timeIntervalSinceNow))
+                    throw timeout
+                }
+                defer { group.cancelAll() }
+                do {
+                    let state = try await group.next()!
+                    return (state.errors == 0 ? .finished : .failed, .success(state))
+                } catch {
+                    // Decide when stop is observed. Unwinding may itself outlast the budget.
+                    if Date() >= job.deadline { return (.timedOut, .failure(timeout)) }
+                    if PeerDatabase.isCancellation(error) { return (.aborted, .failure(error)) }
+                    return (.failed, .failure(error))
+                }
+            }
+
+        let state: DirectoryState
+        switch result {
+        case .success(let scanned):
+            state = scanned
+        case .failure(let error):
+            state = DirectoryState(
+                issue: status == .aborted
+                    ? "扫描已停止" : PeerDatabase.failure(error).localizedDescription)
+        }
+        // The task group has drained the scan. Publish from a fresh task and database lease.
+        do {
+            try await Task { try await repository.close(job, status: status, state: state) }.value
+        } catch {
+            let message = state.issue.map { "\($0)；" } ?? ""
+            throw PeerError.connection("\(message)任务 \(job.id) 终态待信息库核对。")
+        }
+        return try result.get()
+    }
+
     public static func scan(
         source: DirectorySource, repository: LocalFilesRepository, job: SourceJob? = nil,
         progress: @escaping @Sendable (ScanProgress) async -> Void = { _ in }
     ) async throws -> DirectoryState {
+        try Task.checkCancellation()
         let root = URL(fileURLWithPath: source.config.path, isDirectory: true)
         let identity: String
         let files: [URL]

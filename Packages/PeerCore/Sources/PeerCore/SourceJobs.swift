@@ -2,6 +2,11 @@ import Foundation
 import PostgresNIO
 
 public struct SourceJob: Sendable {
+    public enum TerminalStatus: String, Sendable {
+        case finished, failed, aborted
+        case timedOut = "timed_out"
+    }
+
     public let id: Int
     public let deadline: Date
 }
@@ -22,9 +27,6 @@ public enum SourceJobs {
     }
 
     public static func pending(source: Int, on client: PostgresConnection) async throws -> [Int] {
-        try await client.query(
-            "UPDATE inkcre.jobs SET status='timed_out' WHERE type=\(type) AND status='running' AND parameters->'source'=to_jsonb(\(source)::bigint) AND started_at + timeout_seconds * interval '1 second' < now()",
-            logger: PeerDatabase.logger)
         try await client.query(
             "UPDATE inkcre.jobs SET status='aborted' WHERE type=\(type) AND status='pending' AND abort_requested AND parameters->'source'=to_jsonb(\(source)::bigint)",
             logger: PeerDatabase.logger)
@@ -69,11 +71,18 @@ public enum SourceJobs {
     public static func close(
         _ job: SourceJob, status: String, state: String, on client: PostgresConnection
     ) async throws {
-        guard ["finished", "failed", "timed_out", "aborted"].contains(status) else {
+        guard let status = SourceJob.TerminalStatus(rawValue: status) else {
             throw PeerError.invalid("无效的任务终态。")
         }
+        try await close(job, status: status, state: state, on: client)
+    }
+
+    public static func close(
+        _ job: SourceJob, status: SourceJob.TerminalStatus, state: String,
+        on client: PostgresConnection
+    ) async throws {
         try await client.query(
-            "UPDATE inkcre.jobs SET status=\(status)::inkcre.jobstatus,state=\(state)::jsonb WHERE id=\(job.id) AND status='running'",
+            "UPDATE inkcre.jobs SET status=\(status.rawValue)::inkcre.jobstatus,state=\(state)::jsonb WHERE id=\(job.id) AND status='running'",
             logger: PeerDatabase.logger)
     }
 }

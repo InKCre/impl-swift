@@ -58,6 +58,15 @@ extension LocalFilesRepository {
     }
 
     public func close(_ job: SourceJob, status: String, state: DirectoryState) async throws {
+        guard let status = SourceJob.TerminalStatus(rawValue: status) else {
+            throw PeerError.invalid("无效的任务终态。")
+        }
+        try await close(job, status: status, state: state)
+    }
+
+    func close(_ job: SourceJob, status: SourceJob.TerminalStatus, state: DirectoryState)
+        async throws
+    {
         return try await database.withConnection(for: target, credentials: credentials) { client in
             try await SourceJobs.close(
                 job, status: status, state: FileJSON.encode(state), on: client)

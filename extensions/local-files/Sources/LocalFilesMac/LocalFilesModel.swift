@@ -305,7 +305,6 @@ public final class LocalFilesModel: ObservableObject {
                 monitor.dirty = false
                 scanning.insert(id)
                 statuses[id] = "正在扫描…"
-                var job: SourceJob?
                 let repository: LocalFilesRepository
                 do { repository = try await self.repository(monitor.target) } catch {
                     statuses[id] = error.localizedDescription
@@ -314,22 +313,10 @@ public final class LocalFilesModel: ObservableObject {
                 }
                 do {
                     let pending = try await repository.pendingScans(monitor.source)
-                    for candidate in pending {
-                        if let claimed = try await repository.claim(
-                            candidate, source: monitor.source)
-                        {
-                            job = claimed
-                            break
-                        }
-                    }
-                    let state = try await DirectoryScanner.scan(
-                        source: monitor.source, repository: repository, job: job
+                    let state = try await DirectoryScanner.run(
+                        source: monitor.source, repository: repository, pendingJobs: pending
                     ) { [weak self] progress in
                         await self?.report(progress, id: id)
-                    }
-                    if let job {
-                        try await repository.close(
-                            job, status: state.errors == 0 ? "finished" : "failed", state: state)
                     }
                     statuses[id] = state.errors == 0 ? "正在监视" : "\(state.errors) 个文件需要处理"
                     let updated = try await repository.sources()
@@ -345,23 +332,11 @@ public final class LocalFilesModel: ObservableObject {
                         PeerDatabase.isCancellation(error)
                         ? "扫描已停止" : PeerDatabase.failure(error).localizedDescription
                     statuses[id] = message
-                    if !PeerDatabase.isCancellation(error), running {
+                    if !Task.isCancelled, !PeerDatabase.isCancellation(error), running {
                         do {
                             try await repository.reportIssue(message, source: monitor.source)
                         } catch {
                             statuses[id] = "\(message)；状态暂未写回信息库"
-                        }
-                    }
-                    if let job, !Task.isCancelled, running {
-                        let status =
-                            Date() >= job.deadline
-                            ? "timed_out"
-                            : PeerDatabase.isCancellation(error) ? "aborted" : "failed"
-                        do {
-                            try await repository.close(
-                                job, status: status, state: DirectoryState(issue: message))
-                        } catch {
-                            statuses[id] = "\(message)；任务终态待信息库核对"
                         }
                     }
                     // Reconnection reconciles current files, without an outbox.
