@@ -91,6 +91,9 @@ public enum FileExtractor {
             if let text, text.utf8.count > maximumTextBytes {
                 throw PeerError.invalid("提取文字超过 8 MiB。")
             }
+            if let text, text.contains("\0") {
+                throw PeerError.invalid("提取文字包含不可收入的空字符。")
+            }
             let after = try URL(fileURLWithPath: url.path).resourceValues(forKeys: [
                 .fileSizeKey, .contentModificationDateKey,
             ])

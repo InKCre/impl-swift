@@ -7,6 +7,36 @@ import Testing
 
 @testable import LocalFiles
 
+@Test(arguments: [false, true])
+func utf16ObservationPreservesTextAndRejectsNullCharacters(bigEndian: Bool) throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let url = directory.appendingPathComponent("note.txt")
+    let peer = UUID()
+    let text = "正文 café 🌱\n第二行"
+    try utf16File(text, bigEndian: bigEndian).write(to: url)
+    let valid = try FileExtractor.observe(url, peer: peer)
+    #expect(valid.metadata.issue == nil)
+    #expect(valid.content == text)
+    #expect(valid.metadata.revision != nil)
+    try utf16File(text + "\0后续正文", bigEndian: bigEndian).write(to: url)
+    let invalid = try FileExtractor.observe(url, peer: peer, previous: valid.metadata.revision)
+    #expect(invalid.metadata.issue != nil)
+    #expect(invalid.content == nil)
+    #expect(invalid.metadata.revision == nil)
+}
+
+private func utf16File(_ text: String, bigEndian: Bool) -> Data {
+    var bytes: [UInt8] = bigEndian ? [0xfe, 0xff] : [0xff, 0xfe]
+    for unit in text.utf16 {
+        let high = UInt8(unit >> 8)
+        let low = UInt8(unit & 0xff)
+        bytes.append(contentsOf: bigEndian ? [high, low] : [low, high])
+    }
+    return Data(bytes)
+}
+
 @Test func localHTMLPreservesAcquiredPostsAndRejectsEmptyShell() throws {
     let source = """
         <link rel="canonical" href="https://bsky.app/profile/a.test">
@@ -241,6 +271,29 @@ func nativeSourceUpdatesCurrentGraphAndPreservesFailedAndDeletedBodies() async t
         try await repository.records(source: source).filter { $0.metadata.available }.count == 5)
     try await repository.reportIssue("合成目录暂时离线", source: source)
     #expect(try await repository.sources().first { $0.id == source.id }?.state.issue == "合成目录暂时离线")
+
+    let org = try #require(records.first { $0.name == "note.org" })
+    let orgText = try await repository.content(for: org)
+    let orgURL = directory.appendingPathComponent("note.org")
+    let orgBytes = try Data(contentsOf: orgURL)
+    try utf16File("失败正文\0不可入库", bigEndian: true).write(to: orgURL, options: .atomic)
+    let laterURL = directory.appendingPathComponent("note.txt")
+    try Data("坏文件之后的新正文".utf8).write(to: laterURL, options: .atomic)
+    let nullScan = try await DirectoryScanner.scan(source: source, repository: repository)
+    #expect(nullScan.errors == 2)  // PDF 仍损坏，UTF-16 正文另计一次失败。
+    let nullRecords = try await repository.records(source: source)
+    let failedOrg = try #require(nullRecords.first { $0.id == org.id })
+    #expect(failedOrg.metadata.issue != nil)
+    #expect(failedOrg.metadata.revision == org.metadata.revision)
+    #expect(failedOrg.bodyID == org.bodyID)
+    #expect(try await repository.content(for: failedOrg) == orgText)
+    #expect(
+        try await repository.content(for: #require(nullRecords.first { $0.name == "note.txt" }))
+            == "坏文件之后的新正文")
+    let finished = try #require(try await repository.sources().first { $0.id == source.id })
+    #expect(try FileJSON.encode(finished.state) == FileJSON.encode(nullScan))
+    #expect(finished.state.issue == nil)
+    try orgBytes.write(to: orgURL, options: .atomic)
 
     let invalidParameters = "{\"source\":\(source.id),\"config\":{\"unsupported\":true}}"
     let invalidRows = try await pool.query(
