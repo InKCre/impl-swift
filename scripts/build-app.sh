@@ -27,7 +27,6 @@ mkdir -p "$app/Contents/MacOS"
 mkdir -p "$app/Contents/Resources"
 cp "$bin_path/InKCre" "$app/Contents/MacOS/InKCre"
 cp -R "$bin_path/InKCreCapture_Capture.bundle" "$app/Contents/Resources/"
-cp -R "$bin_path/InKCreCapture_CaptureMac.bundle" "$app/Contents/Resources/"
 cp -R "$bin_path/InKCreUI_InKCreLogoAssets.bundle" "$app/Contents/Resources/"
 cp -R "$bin_path/InKCreLocalFiles_LocalFiles.bundle" "$app/Contents/Resources/"
 for resource in "$bin_path"/swift-*.bundle; do
@@ -36,7 +35,7 @@ for resource in "$bin_path"/swift-*.bundle; do
 done
 python3 scripts/collect-licenses.py "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
 cp LICENSE "$app/Contents/Resources/LICENSE"
-iconutil -c icns extensions/capture/Sources/CaptureMac/Resources/Brand/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
+iconutil -c icns assets/app-icon/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

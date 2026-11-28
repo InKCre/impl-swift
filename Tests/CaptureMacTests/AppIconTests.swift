@@ -5,8 +5,7 @@ struct AppIconTests {
     @Test func iconsetHasTransparentMacMarginsAtEveryScale() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
-        let folder = root.appendingPathComponent(
-            "extensions/capture/Sources/CaptureMac/Resources/Brand/AppIcon.iconset")
+        let folder = root.appendingPathComponent("assets/app-icon/AppIcon.iconset")
         for (name, pixels, fraction) in [
             ("16x16", 16, 0.875), ("16x16@2x", 32, 0.875),
             ("32x32", 32, 0.875), ("32x32@2x", 64, 0.875),
