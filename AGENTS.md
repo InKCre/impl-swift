@@ -1,6 +1,8 @@
 # InKCre Mac Peer
 
-使用中文与人沟通。未明确要求时不提交或推送。
+使用中文与人沟通。未明确要求时不提交或推送。若存在 `AGENTS.local.md`，在本文件之后读取。
+
+从 [README](README.md) 进入用户、SDK 和分发文档。开发、验收和构建使用[开发说明](docs/development.md)，共享边界由 [Hub 的 Unit Topology](https://github.com/InKCre/docs/blob/main/20-product-tdd/unit-topology.md) 和该页链接的合同维护。
 
 本仓库拥有原生 macOS 采集 Peer。共享状态属于 info-base；Mac 自己校验材料、构图并通过共享数据库协议原子写入，不依赖其他 Peer 执行采集。Mac 承载随签名应用交付的原生扩展，不启动 Python 子进程，不把本机 SQLite 当成共享知识权威。
 
@@ -12,4 +14,4 @@ Capture 和此次 Mac 分发尚未发布，直接修订候选 schema，不增加
 
 同次提交不得换 UUID、变更材料或改投另一个信息库。只有事务明确成功或核对共享 Capture 根的材料摘要后才可清理本机材料。扩展不拥有独立共享表；草稿、待办和确认结果由本机 SQLite 保存。选区失败不能读旧剪贴板充数；截图只持久化明确选择的区域。
 
-运行 `bash scripts/check.sh` 和 `bash scripts/build-app.sh`。前者与 CI 共用 Xcode 26.2 的 Swift 格式／lint 检查和测试入口，覆盖 Host、PeerCore 与 first-party 扩展；固定来源的 Vendor 代码按上游格式维护。编译不证明系统权限、真实选区、焦点或多屏行为；真实应用验证使用合成内容，按实际结果记录。开发包使用 `dev.inkcre.capture`；发布身份、签名、公证只能使用显式提供的输入。
+按[默认检查](docs/development.md#默认检查)验证 Host、PeerCore 和 first-party 扩展。涉及打包时运行 `bash scripts/build-app.sh`。涉及系统权限、真实选区、焦点或多屏时，用签名应用及合成材料验收并记录实际结果。签名和公证使用显式提供的输入。
