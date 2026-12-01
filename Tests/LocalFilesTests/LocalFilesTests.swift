@@ -312,3 +312,70 @@ func nativeSourceUpdatesCurrentGraphAndPreservesFailedAndDeletedBodies() async t
     ).uri
     #expect(moved.changes(original.metadata))
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["INKCRE_FILES_TEST_DATABASE"] != nil))
+func matchingRenamesPreservesPathsAndRejectsAmbiguousHardLinks() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let target = ConnectionTarget(
+        host: "127.0.0.1", port: Int(env["INKCRE_FILES_TEST_PORT"] ?? "55483")!,
+        database: try #require(env["INKCRE_FILES_TEST_DATABASE"]), username: "inkcre_core",
+        tls: .disable)
+    let database = PeerDatabase()
+    let repository = LocalFilesRepository(
+        target: target, password: try #require(env["INKCRE_FILES_TEST_PASSWORD"]),
+        database: database)
+    let manager = FileManager.default
+    let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? manager.removeItem(at: directory) }
+    try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+    func file(_ name: String) -> URL { directory.appendingPathComponent(name + ".txt") }
+    func write(_ name: String, contents: String = "content") throws {
+        try Data(contents.utf8).write(to: file(name), options: .atomic)
+    }
+    try write("ambiguous-old-1")
+    try manager.linkItem(at: file("ambiguous-old-1"), to: file("ambiguous-old-2"))
+    try write("single-old")
+    try write("stays")
+    try write("replaced")
+    let batch = 0..<50
+    for n in batch { try write("batch-old-\(n)", contents: "file \(n)") }
+    try await repository.prepare()
+    let source = try await repository.createDirectory(path: directory.path)
+    _ = try await DirectoryScanner.scan(source: source, repository: repository)
+    let originals = try await repository.records(source: source)
+    let oldByName = Dictionary(uniqueKeysWithValues: originals.map { ($0.name, $0) })
+
+    try manager.moveItem(at: file("ambiguous-old-1"), to: file("ambiguous-new"))
+    try manager.removeItem(at: file("ambiguous-old-2"))
+    try manager.moveItem(at: file("single-old"), to: file("single-new-a"))
+    try manager.linkItem(at: file("single-new-a"), to: file("single-new-b"))
+    try manager.linkItem(at: file("stays"), to: file("stays-new-link"))
+    try write("replaced", contents: "new inode, same path")
+    for n in batch {
+        try manager.moveItem(at: file("batch-old-\(n)"), to: file("batch-new-\(n)"))
+    }
+    _ = try await DirectoryScanner.scan(source: source, repository: repository)
+    let updated = try await repository.records(source: source)
+    let byName = Dictionary(uniqueKeysWithValues: updated.map { ($0.name, $0) })
+    for name in ["ambiguous-old-1", "ambiguous-old-2"] {
+        #expect(byName[name + ".txt"]?.metadata.available == false)
+    }
+    let oldIDs = Set(originals.map(\.id))
+    for name in ["ambiguous-new", "single-new-b", "stays-new-link"] {
+        let fresh = try #require(byName[name + ".txt"])
+        #expect(fresh.metadata.available)
+        #expect(!oldIDs.contains(fresh.id))
+    }
+    #expect(byName["single-new-a.txt"]?.id == oldByName["single-old.txt"]?.id)
+    #expect(byName["stays.txt"]?.id == oldByName["stays.txt"]?.id)
+    let replaced = try #require(byName["replaced.txt"])
+    let oldReplaced = try #require(oldByName["replaced.txt"])
+    #expect(replaced.id == oldReplaced.id)
+    #expect(replaced.metadata.identity != oldReplaced.metadata.identity)
+    for n in batch {
+        let old = try #require(oldByName["batch-old-\(n).txt"])
+        let renamed = try #require(byName["batch-new-\(n).txt"])
+        #expect(renamed.id == old.id && renamed.bodyID == old.bodyID)
+    }
+    await database.shutdown()
+}

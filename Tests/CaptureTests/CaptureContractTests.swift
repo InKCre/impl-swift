@@ -12,9 +12,24 @@ import Testing
     let url = try #require(
         Bundle.module.url(
             forResource: "capture-v1", withExtension: "json", subdirectory: "Fixtures"))
-    let fixtures = try CaptureJSON.decode([Fixture].self, from: Data(contentsOf: url))
+    let content = try String(contentsOf: url, encoding: .utf8)
+    let fixtures = try CaptureJSON.decode([Fixture].self, from: Data(content.utf8))
+    let offsetContent = content.replacingOccurrences(
+        of: "2026-10-21T01:02:03.123Z", with: "2026-10-21T09:02:03.123+08:00")
+    let offsetFixtures = try CaptureJSON.decode([Fixture].self, from: Data(offsetContent.utf8))
+    #expect(try offsetFixtures.map { try $0.payload.canonicalDigest() } == fixtures.map(\.digest))
     for fixture in fixtures {
         #expect(try fixture.payload.canonicalDigest() == fixture.digest)
+        for offset in [-0.00049, 0.00049] {
+            var withinMillisecond = fixture.payload
+            withinMillisecond.capturedAt.addTimeInterval(offset)
+            #expect(try withinMillisecond.canonicalDigest() == fixture.digest)
+        }
+        for offset in [-0.00051, 0.00051] {
+            var outsideMillisecond = fixture.payload
+            outsideMillisecond.capturedAt.addTimeInterval(offset)
+            #expect(try outsideMillisecond.canonicalDigest() != fixture.digest)
+        }
         var changed = fixture.payload
         changed.annotation = "不同的意图"
         #expect(try changed.canonicalDigest() != fixture.digest)

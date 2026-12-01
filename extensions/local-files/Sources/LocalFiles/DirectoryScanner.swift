@@ -27,6 +27,16 @@ public enum DirectoryScanner {
         guard byPath.values.allSatisfy({ $0.count == 1 }) else {
             throw PeerError.invalid("目录中存在重复的文件资料位置。")
         }
+        var renameCandidates: [FileIdentity: FileRecord] = [:]
+        var ambiguousIdentities: Set<FileIdentity> = []
+        for record in records where !paths.contains(record.path) {
+            guard let identity = record.metadata.identity, !ambiguousIdentities.contains(identity)
+            else { continue }
+            if renameCandidates.updateValue(record, forKey: identity) != nil {
+                renameCandidates.removeValue(forKey: identity)
+                ambiguousIdentities.insert(identity)
+            }
+        }
         var used: Set<Int> = []
         var errors = 0
         var nextRemoteCheck = ContinuousClock.now
@@ -47,11 +57,7 @@ public enum DirectoryScanner {
                 try FileExtractor.observe(url, peer: source.config.peer, previous: previous)
             }
             if record == nil, let identity = observation.metadata.identity {
-                let candidates = records.filter {
-                    !paths.contains($0.path) && !used.contains($0.id)
-                        && $0.metadata.identity == identity
-                }
-                if candidates.count == 1 { record = candidates[0] }
+                record = renameCandidates.removeValue(forKey: identity)
             }
             if let record { used.insert(record.id) }
             try await check()

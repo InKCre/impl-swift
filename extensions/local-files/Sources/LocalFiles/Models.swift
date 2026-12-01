@@ -92,7 +92,7 @@ public struct DirectoryState: Codable, Sendable {
     }
 }
 
-public struct FileIdentity: Codable, Sendable, Equatable {
+public struct FileIdentity: Codable, Sendable, Hashable {
     public let volume: String
     public let number: UInt64
     public let created: Date

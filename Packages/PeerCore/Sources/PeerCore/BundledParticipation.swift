@@ -82,10 +82,16 @@ extension PeerDatabase {
                     logger: Self.logger)
                 try await connection.query(
                     """
-                    INSERT INTO inkcre.extension_peer_participations(name,peer_id,distribution,version,enabled)
+                    INSERT INTO inkcre.extension_peer_participations AS participation(name,peer_id,distribution,version,enabled)
                     VALUES (\(descriptor.name),\(target.peerID),\(descriptor.distribution),\(descriptor.version),true)
                     ON CONFLICT (name,peer_id) DO UPDATE SET
-                      distribution=EXCLUDED.distribution,version=EXCLUDED.version,enabled=true
+                      distribution=EXCLUDED.distribution,version=EXCLUDED.version,enabled=true,
+                      config_schema=CASE
+                        WHEN (participation.distribution,participation.version)
+                             IS NOT DISTINCT FROM (EXCLUDED.distribution,EXCLUDED.version)
+                        THEN participation.config_schema
+                        ELSE NULL
+                      END
                     """, logger: Self.logger)
             }
         }
