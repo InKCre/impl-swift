@@ -1,3 +1,4 @@
+import AppKit
 import CSQLite
 import Foundation
 import PeerCore
@@ -144,13 +145,17 @@ struct CaptureStoreTests {
         let store = try CaptureStore(url: url)
         let target = ConnectionTarget(
             host: "one.example", database: "inkcre", username: "inkcre_core")
-        let image = try #require(
-            Data(
-                base64Encoded:
-                    "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAHCAIAAABPxRC5AAAAE0lEQVR4nGPkUbJgQAJMyBwa8AEvKAB0sOhdcgAAAABJRU5ErkJggg=="
-            ))
+        let bitmap = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024, bitsPerSample: 8,
+                samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0))
+        arc4random_buf(try #require(bitmap.bitmapData), bitmap.bytesPerPlane)
+        let image = try #require(bitmap.representation(using: .png, properties: [:]))
+        #expect(image.count > 2 * 1024 * 1024)
         let draft = CaptureRecord(
             payload: CapturePayload(
+                capturedAt: Date(timeIntervalSince1970: 1_790_000_000.12351),
                 entry: .paste,
                 materials: [
                     Material(text: "原文\n中文 👩🏽‍💻 e\u{301}"),
@@ -158,6 +163,7 @@ struct CaptureStoreTests {
                 ],
                 annotation: "自己的想法"
             ))
+        let beforeFreeze = try #require(draft.payload).canonicalDigest()
         try await store.saveDraft(draft)
         _ = try await store.freeze(draft, target: target)
         _ = try await store.markDispatch(draft.id)
@@ -169,6 +175,7 @@ struct CaptureStoreTests {
         #expect(recovered.target == target)
         #expect(recovered.payload?.materials[0].text == draft.payload?.materials[0].text)
         #expect(recovered.payload?.materials[1].data == image)
+        #expect(try #require(recovered.payload).canonicalDigest() == beforeFreeze)
         #expect(recovered.payload?.annotation == "自己的想法")
         await #expect(throws: PeerError.self) { try await reopened.saveDraft(draft) }
         await #expect(throws: PeerError.self) {

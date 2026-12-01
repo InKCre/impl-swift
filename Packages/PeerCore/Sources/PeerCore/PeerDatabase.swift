@@ -50,8 +50,7 @@ public actor PeerDatabase {
     public func authorize(_ target: ConnectionTarget, password: String) throws -> PostgresClient {
         try target.validate()
         let previous = pools[target.id]
-        if let pool = previous, pool.target.host == target.host,
-            pool.target.port == target.port, pool.target.database == target.database,
+        if let pool = previous, pool.target.hasSameDestination(as: target),
             pool.target.username == target.username, pool.target.tls == target.tls,
             pool.password == password
         {
@@ -108,7 +107,7 @@ public actor PeerDatabase {
         let name = self.name
         let labels = self.labels
         let applicationVersion = self.applicationVersion
-        try await withConnection(for: target, credentials: credentials) { connection in
+        try await withConnection(client: client) { connection in
             try await connection.withTransaction(logger: Self.logger) { connection in
                 try await connection.query(
                     """
@@ -120,7 +119,11 @@ public actor PeerDatabase {
                     "SELECT inkcre.renew_peer_lease(\(target.peerID),120)", logger: Self.logger)
             }
         }
-        if pools[target.id]?.client === client { pools[target.id]?.registered = true }
+        if let pool = pools[target.id], pool.client === client,
+            pool.target.hasSameDestination(as: target)
+        {
+            pools[target.id]?.registered = true
+        }
     }
 
     /// Keep row consumption and transactions inside this scope so cancellation closes their lease.

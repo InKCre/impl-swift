@@ -238,3 +238,89 @@ func cancellingAStalledQueryReleasesItsConnectionAndRollsBack() async throws {
     #expect(count == 0)
     await database.shutdown()
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["INKCRE_CAPTURE_TEST_DATABASE"] != nil))
+func explicitBundledSelectionPreservesSchemaOnlyForTheSameCoordinates() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let target = ConnectionTarget(
+        host: "127.0.0.1", port: Int(env["INKCRE_CAPTURE_TEST_PORT"] ?? "5432")!,
+        database: try #require(env["INKCRE_CAPTURE_TEST_DATABASE"]), username: "inkcre_core",
+        tls: .disable)
+    let password = try #require(env["INKCRE_CAPTURE_TEST_PASSWORD"])
+    let database = PeerDatabase()
+    let native = CaptureWriter.descriptor
+    let schema = #"{"type":"object","required":["shared_key"]}"#
+    try await database.useBundledVersion(native, target: target, password: password)
+    let pg = try await database.client(for: target, password: password)
+    let previousSelections: [(String?, String, String?)] = [
+        (native.distribution, native.version, schema),
+        (native.distribution, "0.0.9", schema),
+        ("python", native.version, schema),
+        (nil, native.version, nil),
+    ]
+    for (distribution, version, previousSchema) in previousSelections {
+        try await pg.query(
+            """
+            UPDATE inkcre.extension_peer_participations
+            SET distribution=\(distribution),version=\(version),config_schema=\(previousSchema)::jsonb,enabled=false
+            WHERE name=\(native.name) AND peer_id=\(target.peerID)
+            """)
+        try await database.useBundledVersion(native, target: target, password: password)
+        let selection = try #require(
+            try await pg.query(
+                """
+                SELECT distribution,version,enabled,config_schema IS NOT DISTINCT FROM \(schema)::jsonb,
+                       config_schema IS NULL
+                FROM inkcre.extension_peer_participations WHERE name=\(native.name) AND peer_id=\(target.peerID)
+                """
+            )
+            .decode((String, String, Bool, Bool, Bool).self).first { _ in true })
+        let sameCoordinates = distribution == native.distribution && version == native.version
+        #expect(selection.0 == native.distribution && selection.1 == native.version && selection.2)
+        #expect(selection.3 == sameCoordinates)
+        #expect(selection.4 == !sameCoordinates)
+    }
+    await database.shutdown()
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["INKCRE_CAPTURE_TEST_DATABASE"] != nil))
+func authorizingAnotherPeerOnTheSameConnectionRegistersAndRenewsItsOwnLease() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let original = ConnectionTarget(
+        host: "127.0.0.1", port: Int(env["INKCRE_CAPTURE_TEST_PORT"] ?? "5432")!,
+        database: try #require(env["INKCRE_CAPTURE_TEST_DATABASE"]), username: "inkcre_core",
+        tls: .disable)
+    let password = try #require(env["INKCRE_CAPTURE_TEST_PASSWORD"])
+    let database = PeerDatabase()
+
+    try await database.register(original, password: password)
+    let oldClient = try await database.client(for: original, password: password)
+    var renamed = original
+    renamed.name = "已重命名"
+    #expect(try await database.authorize(renamed, password: password) === oldClient)
+
+    let replacement = ConnectionTarget(
+        id: original.id, host: original.host, port: original.port, database: original.database,
+        username: original.username, tls: original.tls)
+    let newClient = try await database.authorize(replacement, password: password)
+    #expect(newClient !== oldClient)
+    try await database.register(replacement, password: password)
+    let registered = try await newClient.query(
+        "SELECT count(*) FROM inkcre.peers WHERE id=\(replacement.peerID)"
+    ).decode(Int.self).first { _ in true }
+    #expect(registered == 1)
+
+    try await newClient.query(
+        "UPDATE inkcre.peers SET lease_expires_at=now()-interval '1 second' WHERE id IN (\(original.peerID),\(replacement.peerID))"
+    )
+    #expect(await database.renewLeases().isEmpty)
+    let online = try await newClient.query(
+        "SELECT id FROM inkcre.peers WHERE id IN (\(original.peerID),\(replacement.peerID)) AND lease_expires_at > now()"
+    ).decode(UUID.self).first { _ in true }
+    #expect(online == replacement.peerID)
+    let oldOnline = try await newClient.query(
+        "SELECT lease_expires_at > now() FROM inkcre.peers WHERE id=\(original.peerID)"
+    ).decode(Bool.self).first { _ in true }
+    #expect(oldOnline == false)
+    await database.shutdown()
+}
