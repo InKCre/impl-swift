@@ -80,6 +80,7 @@ struct HostInterfaceTests {
         defaults.set(false, forKey: "extensions.inkcre/capture.enabled")
         let host = PeerHost(
             context: PeerHostContext(identity: domain, directory: directory), defaults: defaults)
+        #expect(host.automaticallyRenewsPeerLease)
         let previousMenu = NSApp.mainMenu
         let previousWindowsMenu = NSApp.windowsMenu
         defer {
@@ -148,6 +149,10 @@ struct HostInterfaceTests {
             }
         }
         #expect(!window.isVisible)
+        host.setAutomaticPeerLeaseRenewal(false)
+        #expect(!host.automaticallyRenewsPeerLease)
+        let reopened = PeerHost(context: host.context, defaults: defaults)
+        #expect(!reopened.automaticallyRenewsPeerLease)
     }
     @Test func hostOwnsMainWindowAndSidebarWhenCaptureIsDisabled() async throws {
         _ = NSApplication.shared
