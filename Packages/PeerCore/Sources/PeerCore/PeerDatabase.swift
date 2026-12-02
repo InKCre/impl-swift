@@ -110,6 +110,16 @@ public actor PeerDatabase {
         let applicationVersion = self.applicationVersion
         try await withConnection(for: target, credentials: credentials) { connection in
             try await connection.withTransaction(logger: Self.logger) { connection in
+                let contract = try await connection.query(
+                    "SELECT contract_revision FROM inkcre_internal.contract_state WHERE singleton",
+                    logger: Self.logger)
+                var supported = false
+                for try await revision in contract.decode(String.self) {
+                    supported = revision == "extension-installations-v1"
+                }
+                guard supported else {
+                    throw PeerError.needsAction("信息库协议版本与当前应用不兼容，请检查数据库迁移和应用版本。")
+                }
                 try await connection.query(
                     """
                     INSERT INTO inkcre.peers (id,name,application_version,capabilities,config_schema,config,labels)

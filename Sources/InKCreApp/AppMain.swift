@@ -23,6 +23,8 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserI
     let capture: CaptureExtension
     let localFiles: LocalFilesExtension
     let filesRuntime: BundledExtensionRuntime
+    private static let automaticLeaseKey = "dev.inkcre.automatic-peer-lease-renewal"
+    private let defaults: UserDefaults
     enum Page: Hashable {
         case capture, records, files, peer
         var title: String {
@@ -60,6 +62,9 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserI
 
     init(context: PeerHostContext, defaults: UserDefaults = .standard) {
         self.context = context
+        self.defaults = defaults
+        automaticallyRenewsPeerLease =
+            defaults.object(forKey: Self.automaticLeaseKey) as? Bool ?? true
         capture = CaptureExtension(context: context)
         runtime = BundledExtensionRuntime(module: capture, defaults: defaults)
         localFiles = LocalFilesExtension(context: context)
@@ -80,6 +85,7 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserI
         }
     }
     private var presence: Task<Void, Never>?
+    @Published private(set) var automaticallyRenewsPeerLease: Bool
     @Published var connectionIssue: String?
     @Published var connection: ConnectionTarget?
     @Published var savedConnections: [ConnectionTarget] = []
@@ -101,17 +107,44 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserI
         } catch { show(error) }
         do { try filesRuntime.startIfEnabled() } catch { show(error) }
         showMain()
+        if automaticallyRenewsPeerLease {
+            startPresence()
+        } else {
+            Task {
+                do { try await reloadConnections() } catch {
+                    connectionIssue = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func setAutomaticPeerLeaseRenewal(_ enabled: Bool) {
+        guard enabled != automaticallyRenewsPeerLease else { return }
+        defaults.set(enabled, forKey: Self.automaticLeaseKey)
+        automaticallyRenewsPeerLease = enabled
+        if enabled { startPresence() } else { presence?.cancel() }
+    }
+
+    private func startPresence() {
+        let previous = presence
         presence = Task {
+            await previous?.value
             while !Task.isCancelled {
                 do {
                     try await reloadConnections()
+                    guard !Task.isCancelled else { return }
                     if let target = connection {
                         try await context.database.register(
                             target, credentials: .keychain(context.credentials))
                     }
                     connectionIssue = nil
-                } catch { connectionIssue = PeerDatabase.failure(error).localizedDescription }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    connectionIssue = PeerDatabase.failure(error).localizedDescription
+                }
+                guard !Task.isCancelled else { return }
                 let failures = await context.database.renewLeases()
+                guard !Task.isCancelled else { return }
                 if let id = connection?.id, let failure = failures[id] { connectionIssue = failure }
                 updateStatus()
                 do { try await Task.sleep(for: .seconds(30)) } catch { break }

@@ -21,15 +21,8 @@ extension PeerDatabase {
             connection in
             try await connection.withTransaction(logger: Self.logger) { connection in
                 if firstJoin {
-                    try await connection.query(
-                        "INSERT INTO inkcre.extensions(name) VALUES (\(descriptor.name)) ON CONFLICT (name) DO NOTHING",
-                        logger: Self.logger)
-                    try await connection.query(
-                        """
-                        INSERT INTO inkcre.extension_peer_participations(name,peer_id,distribution,version,enabled)
-                        VALUES (\(descriptor.name),\(target.peerID),\(descriptor.distribution),\(descriptor.version),true)
-                        ON CONFLICT (name,peer_id) DO NOTHING
-                        """, logger: Self.logger)
+                    try await Self.saveBundledSelection(
+                        descriptor, peerID: target.peerID, replaceExisting: false, on: connection)
                 }
                 do {
                     try await Self.requireSelection(
@@ -47,8 +40,11 @@ extension PeerDatabase {
     ) async throws {
         let rows = try await connection.query(
             """
-            SELECT distribution,version,enabled FROM inkcre.extension_peer_participations
-            WHERE name=\(descriptor.name) AND peer_id=\(peerID) FOR SHARE
+            SELECT entry->>'distribution', entry->>'version', (entry->>'enabled')::boolean
+            FROM inkcre.extensions AS extension
+            CROSS JOIN LATERAL (SELECT installations -> \(peerID)::uuid::text AS entry) AS selected
+            WHERE name=\(descriptor.name) AND entry IS NOT NULL
+            FOR SHARE OF extension
             """, logger: Self.logger)
         for try await (distribution, version, enabled) in rows.decode((String?, String, Bool).self)
         {
@@ -77,19 +73,47 @@ extension PeerDatabase {
         try await register(target, credentials: credentials)
         try await withConnection(for: target, credentials: credentials) { connection in
             try await connection.withTransaction(logger: Self.logger) { connection in
-                try await connection.query(
-                    "INSERT INTO inkcre.extensions(name) VALUES (\(descriptor.name)) ON CONFLICT (name) DO NOTHING",
-                    logger: Self.logger)
-                try await connection.query(
-                    """
-                    INSERT INTO inkcre.extension_peer_participations(name,peer_id,distribution,version,enabled)
-                    VALUES (\(descriptor.name),\(target.peerID),\(descriptor.distribution),\(descriptor.version),true)
-                    ON CONFLICT (name,peer_id) DO UPDATE SET
-                      distribution=EXCLUDED.distribution,version=EXCLUDED.version,enabled=true
-                    """, logger: Self.logger)
+                try await Self.saveBundledSelection(
+                    descriptor, peerID: target.peerID, replaceExisting: true, on: connection)
             }
         }
         let defaults = UserDefaults(suiteName: "dev.inkcre.native-participation")!
         defaults.set(true, forKey: "\(target.peerID).\(descriptor.name)")
+    }
+
+    private static func saveBundledSelection(
+        _ descriptor: NativeExtensionDescriptor, peerID: UUID, replaceExisting: Bool,
+        on connection: PostgresConnection
+    ) async throws {
+        // Peer deletion takes the Peer lock before removing its entries from Extension rows.
+        let peer = try await connection.query(
+            "SELECT id FROM inkcre.peers WHERE id=\(peerID) FOR KEY SHARE", logger: Self.logger)
+        for try await _ in peer {}
+        try await connection.query(
+            "INSERT INTO inkcre.extensions(name) VALUES (\(descriptor.name)) ON CONFLICT (name) DO NOTHING",
+            logger: Self.logger)
+        let rows = try await connection.query(
+            """
+            WITH selected AS (
+                SELECT installations -> \(peerID)::uuid::text AS entry
+                FROM inkcre.extensions WHERE name=\(descriptor.name) FOR UPDATE
+            )
+            SELECT inkcre.patch_extension_installation(
+                \(descriptor.name), \(peerID), jsonb_build_object(
+                    'distribution', \(descriptor.distribution)::text,
+                    'version', \(descriptor.version)::text, 'enabled', true,
+                    'config_schema', CASE
+                        WHEN entry->>'distribution'=\(descriptor.distribution)
+                         AND entry->>'version'=\(descriptor.version) THEN entry->'config_schema'
+                    END,
+                    'source_repository', NULL::text
+                ),
+                CASE WHEN \(replaceExisting) AND entry IS NOT NULL THEN '{}'::jsonb END
+            ) IS NOT NULL FROM selected
+            """, logger: Self.logger)
+        for try await updated in rows.decode(Bool.self) {
+            if updated || !replaceExisting { return }
+        }
+        throw PeerError.needsAction("所选扩展已发生变化，请重新启用本机版本。")
     }
 }

@@ -110,7 +110,10 @@ func nativeTransactionCommitsOriginalImageOnceAndRecoversAfterRestart() async th
     // A locally confirmed capture is never queued again, even if its shared root is deleted.
     #expect(try await reopened.pendingRecords().isEmpty)
     try await pg.query(
-        "UPDATE inkcre.extension_peer_participations SET enabled=false WHERE peer_id=\(target.peerID)"
+        """
+        SELECT inkcre.patch_extension_installation(
+            \(CaptureWriter.descriptor.name), \(target.peerID), '{"enabled":false}', '{}')
+        """
     )
     do {
         _ = try await writer.submit(record, secret: password)
@@ -120,14 +123,15 @@ func nativeTransactionCommitsOriginalImageOnceAndRecoversAfterRestart() async th
         _ = try await writer.submit(record, secret: password)
     }
     try await pg.query(
-        "DELETE FROM inkcre.extension_peer_participations WHERE peer_id=\(target.peerID)")
+        "SELECT inkcre.patch_extension_installation(\(CaptureWriter.descriptor.name), \(target.peerID), NULL, '{}')"
+    )
     await #expect(throws: PeerError.self) {
         _ = try await writer.submit(record, secret: password)
     }
     let removed = try await pg.query(
-        "SELECT count(*) FROM inkcre.extension_peer_participations WHERE peer_id=\(target.peerID)"
-    ).decode(Int.self).first { _ in true }
-    #expect(removed == 0)
+        "SELECT installations ? \(target.peerID)::uuid::text FROM inkcre.extensions WHERE name=\(CaptureWriter.descriptor.name)"
+    ).decode(Bool.self).first { _ in true }
+    #expect(removed == false)
     // An explicit enable is allowed to create a first participation before Capture starts.
     try await database.useBundledVersion(
         CaptureWriter.descriptor, target: target, password: password)
@@ -140,25 +144,37 @@ func nativeTransactionCommitsOriginalImageOnceAndRecoversAfterRestart() async th
     var firstRecord = CaptureRecord(payload: CapturePayload(materials: [Material(text: "首次准入")]))
     firstRecord.target = first
     try await pg.query(
-        "DELETE FROM inkcre.extension_peer_participations WHERE peer_id=\(first.peerID)")
+        "SELECT inkcre.patch_extension_installation(\(CaptureWriter.descriptor.name), \(first.peerID), NULL, '{}')"
+    )
     await #expect(throws: PeerError.self) {
         _ = try await writer.submit(firstRecord, secret: password)
     }
     let removedBeforeFirstJoin = try await pg.query(
-        "SELECT count(*) FROM inkcre.extension_peer_participations WHERE peer_id=\(first.peerID)"
-    ).decode(Int.self).first { _ in true }
-    #expect(removedBeforeFirstJoin == 0)
+        """
+        SELECT installations ? \(first.peerID)::uuid::text,
+               installations ? \(target.peerID)::uuid::text
+        FROM inkcre.extensions WHERE name=\(CaptureWriter.descriptor.name)
+        """
+    ).decode((Bool, Bool).self).first { _ in true }
+    #expect(removedBeforeFirstJoin?.0 == false && removedBeforeFirstJoin?.1 == true)
     try await database.useBundledVersion(
         CaptureWriter.descriptor, target: first, password: password)
     _ = try await writer.submit(firstRecord, secret: password)
     try await pg.query(
-        "UPDATE inkcre.extension_peer_participations SET version='0.0.9',enabled=false WHERE peer_id=\(first.peerID)"
-    )
+        """
+        SELECT inkcre.patch_extension_installation(
+            \(CaptureWriter.descriptor.name), \(first.peerID), '{"version":"0.0.9","enabled":false}', '{}')
+        """)
     await #expect(throws: PeerError.self) {
         try await database.join(first, password: password, extension: CaptureWriter.descriptor)
     }
     let old = try await pg.query(
-        "SELECT version,enabled FROM inkcre.extension_peer_participations WHERE peer_id=\(first.peerID)"
+        """
+        SELECT entry->>'version', (entry->>'enabled')::boolean
+        FROM inkcre.extensions
+        CROSS JOIN LATERAL (SELECT installations -> \(first.peerID)::uuid::text AS entry) AS selected
+        WHERE name=\(CaptureWriter.descriptor.name)
+        """
     )
     .decode((String, Bool).self).first { _ in true }
     #expect(old?.0 == "0.0.9" && old?.1 == false)

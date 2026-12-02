@@ -91,6 +91,15 @@ struct ConnectionSettingsView: View {
                     }
                 }
             }.disabled(host.changingConnection)
+            Section("Peer 在线状态") {
+                Toggle(
+                    "自动续租",
+                    isOn: Binding(
+                        get: { host.automaticallyRenewsPeerLease },
+                        set: { host.setAutomaticPeerLeaseRenewal($0) })
+                )
+                .help("关闭后，此 Mac 的已有 Peer 租约到期时，其他 Peer 会将它视为离线。")
+            }
             if let target = host.connection {
                 Section("共享信息库") {
                     LabeledContent(
