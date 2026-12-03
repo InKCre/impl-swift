@@ -41,11 +41,11 @@ public enum DirectoryScanner {
         }
         for (index, url) in files.enumerated() {
             try await check()
-            var record = byPath[url.path]?.first
-            let previous = record?.metadata.revision
+            let previous = byPath[url.path]?.first
             let observation = try await background {
-                try FileExtractor.observe(url, peer: source.config.peer, previous: previous)
+                try FileExtractor.observe(url, peer: source.config.peer, previousRecord: previous)
             }
+            var record = previous
             if record == nil, let identity = observation.metadata.identity {
                 let candidates = records.filter {
                     !paths.contains($0.path) && !used.contains($0.id)
