@@ -1,4 +1,5 @@
 import LocalFiles
+import PeerCore
 import SwiftUI
 
 public struct LocalFilesView: View {
@@ -37,14 +38,17 @@ public struct LocalFilesView: View {
                 Divider()
                 VSplitView {
                     fileList.frame(minHeight: 150, maxHeight: .infinity)
-                    if let file = model.file {
+                    if let file = model.file, let source = model.source, let target = model.target {
                         FileDetail(
                             record: file, text: model.selectedContent,
                             loading: model.loadingContent,
                             issue: model.contentIssue, retry: { model.loadContent() },
                             open: { model.openOriginal(file) },
-                            reveal: { model.openOriginal(file, reveal: true) }
+                            reveal: { model.openOriginal(file, reveal: true) },
+                            archives: OriginalArchivesView(
+                                model: model, record: file, source: source, target: target)
                         )
+                        .id("\(target.id).\(target.peerID).\(file.id)")
                         .frame(minHeight: 180, idealHeight: 280, maxHeight: .infinity)
                     }
                 }
@@ -158,6 +162,7 @@ private struct FileDetail: View {
     let retry: () -> Void
     let open: () -> Void
     let reveal: () -> Void
+    let archives: OriginalArchivesView
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -168,6 +173,7 @@ private struct FileDetail: View {
                     Button("在 Finder 中显示", action: reveal).disabled(!record.metadata.available)
                 }
                 Text(record.path).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                archives
                 if let issue = record.metadata.issue {
                     Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                         .textSelection(.enabled)

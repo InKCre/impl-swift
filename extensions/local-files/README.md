@@ -6,7 +6,7 @@ Source 配置在 info-base，书签及原连接绑定见 [LocalFilesModel](Sourc
 
 列表与扫描只读取文件元数据和正文 ID；选中文件才读取该文件正文，修订变化后更新当前正文。未变化文件不进入逐文件写事务，完整扫描仍复核来源状态并处理失效文件。
 
-读取端解释 `extensions.local_files.file.v1`／`file.v2` 与 `body`，不要注册不能执行的 Source 占位类。重连扫描当前目录，不引入原文件复制或正文 outbox。
+读取端解释 `extensions.local_files.file.v1`／`file.v2` 与 `body`，不要注册不能执行的 Source 占位类。重连扫描当前目录。原件归档由文件详情的显式操作执行，写入时通过 PeerCore 的 WebDAV 文件传输发布对象，并在单次数据库事务内关联副本。
 
 默认检查覆盖 URI 与文件提取。真实事务、FSEvents、暂停与重启、删除保留和隐藏窗口流程见[真实 PostgreSQL 验收](../../docs/development.md#真实-postgresql)。
 
