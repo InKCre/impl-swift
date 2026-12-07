@@ -561,6 +561,25 @@ public final class LocalFilesModel: ObservableObject {
         }
     }
 
+    func archiveRepository(for target: ConnectionTarget) async throws -> LocalFilesRepository {
+        guard running, self.target?.id == target.id, self.target?.peerID == target.peerID else {
+            throw CancellationError()
+        }
+        return try await repository(target)
+    }
+
+    func archiveDirectory(for source: DirectorySource, target: ConnectionTarget) throws -> URL {
+        guard
+            let binding = bindings.first(where: {
+                $0.source == source.id && $0.peerID == target.peerID && $0.connectionID == target.id
+            })
+        else { throw PeerError.needsAction("请先为这个 Peer 恢复目录访问。") }
+        var stale = false
+        return try URL(
+            resolvingBookmarkData: binding.bookmark, options: [.withSecurityScope, .withoutUI],
+            relativeTo: nil, bookmarkDataIsStale: &stale)
+    }
+
     public func openOriginal(_ record: FileRecord, reveal: Bool = false) {
         do {
             guard let target else { return }
