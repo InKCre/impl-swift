@@ -46,6 +46,8 @@ final class CaptureModel: ObservableObject {
     @Published var draft = CaptureRecord()
     @Published var records: [CaptureRecord] = []
     @Published var connection: ConnectionTarget?
+    @Published private var imageStorageChoices: [String: Int] =
+        UserDefaults.standard.dictionary(forKey: "capture.image-storage") as? [String: Int] ?? [:]
     @Published var error: String?
     @Published var saveStatus = "随时写下想法，或加入材料"
     @Published var submitting = false
@@ -80,6 +82,31 @@ final class CaptureModel: ObservableObject {
         queue = CaptureQueue(
             store: store, connections: context.connections, credentials: context.credentials,
             writer: writer)
+    }
+
+    func imageStorage(for target: ConnectionTarget) -> Int32 {
+        imageStorageChoices[target.id.uuidString].flatMap(Int32.init(exactly:))
+            ?? BinaryStorageTarget.defaultID
+    }
+
+    func selectImageStorage(_ id: Int32, for target: ConnectionTarget) {
+        imageStorageChoices[target.id.uuidString] =
+            id == BinaryStorageTarget.defaultID ? nil : Int(id)
+        UserDefaults.standard.set(imageStorageChoices, forKey: "capture.image-storage")
+    }
+
+    func imageStorageOptions(for target: ConnectionTarget) async throws -> [BinaryStorageTarget
+        .Option]
+    {
+        do {
+            return try await context.database.withConnection(
+                for: target, credentials: .keychain(credentials)
+            ) {
+                connection in try await BinaryStorageTarget.options(on: connection)
+            }
+        } catch {
+            throw PeerDatabase.failure(error)
+        }
     }
 
     func canPerform(_ action: ShortcutAction, isEditor: Bool, isQuickPanel: Bool) -> Bool {
@@ -300,9 +327,12 @@ final class CaptureModel: ObservableObject {
         }
         submitting = true
         saveTask?.cancel()
+        let storageID = imageStorage(for: connection)
         perform { [self] in
             do {
-                let frozen = try await store.freeze(draft, target: connection)
+                let frozen = try await store.freeze(
+                    draft, target: connection,
+                    imageStorageID: storageID == BinaryStorageTarget.defaultID ? nil : storageID)
                 draft = CaptureRecord()
                 submissionStatusID = frozen.id
                 captureNotice = nil
@@ -484,13 +514,17 @@ final class CaptureModel: ObservableObject {
         }
     }
 
-    func resultURL(for record: CaptureRecord) -> URL? {
-        guard let result = record.result,
-            let target = record.target
+    func resultWebAddress(for record: CaptureRecord) -> URL? {
+        guard let target = record.target else { return nil }
+        return target.webURL ?? (connection?.peerID == target.peerID ? connection?.webURL : nil)
+    }
+
+    func resultURL(for record: CaptureRecord, blockID: Int? = nil) -> URL? {
+        guard let ids = record.result?.blockIDs,
+            let id = blockID ?? (ids.count == 1 ? ids.first : nil), ids.contains(id),
+            var url = resultWebAddress(for: record)
         else { return nil }
-        let base = target.webURL ?? (connection?.peerID == target.peerID ? connection?.webURL : nil)
-        guard var url = base else { return nil }
-        for part in ["info-base", "list", "blocks", String(result.rootBlockID), "content"] {
+        for part in ["info-base", "list", "blocks", String(id), "content"] {
             url.appendPathComponent(part)
         }
         return url

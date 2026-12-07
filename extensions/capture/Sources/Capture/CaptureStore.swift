@@ -28,6 +28,18 @@ private final class SQLiteConnection: @unchecked Sendable {
         }
     }
 
+    func transaction<T>(_ body: () throws -> T) throws -> T {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let result = try body()
+            try execute("COMMIT")
+            return result
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
     func statement<T>(_ sql: String, _ body: (OpaquePointer) throws -> T) throws -> T {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK,
@@ -58,7 +70,7 @@ public actor CaptureStore {
             guard sqlite3_step(statement) == SQLITE_ROW else { throw database.error() }
             return sqlite3_column_int(statement, 0)
         }
-        guard version == 0 || version == 1 else {
+        guard (0...2).contains(version) else {
             throw PeerError.storage("本地数据来自较新版本，请更新 InKCre 后再打开。")
         }
         try database.execute(
@@ -66,7 +78,7 @@ public actor CaptureStore {
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=FULL;
             CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, body BLOB NOT NULL);
-            PRAGMA user_version=1;
+            PRAGMA user_version=2;
             """)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
@@ -107,16 +119,20 @@ public actor CaptureStore {
 
     public func saveDraft(_ record: CaptureRecord) throws {
         guard !deletedIDs.contains(record.id) else { return }
-        let previous = try self.record(record.id)
-        guard record.state == .draft,
-            previous?.state ?? .draft == .draft
-        else {
-            throw PeerError.invalid("已提交的材料不能作为草稿覆盖。")
+        try database.transaction {
+            let previous = try self.record(record.id)
+            guard record.state == .draft,
+                previous?.state ?? .draft == .draft
+            else {
+                throw PeerError.invalid("已提交的材料不能作为草稿覆盖。")
+            }
+            try save(record)
         }
-        try save(record)
     }
 
-    public func freeze(_ draft: CaptureRecord, target: ConnectionTarget) throws -> CaptureRecord {
+    public func freeze(
+        _ draft: CaptureRecord, target: ConnectionTarget, imageStorageID: Int32? = nil
+    ) throws -> CaptureRecord {
         guard !deletedIDs.contains(draft.id), draft.state == .draft,
             let payload = draft.payload, payload.submissionID == draft.id
         else {
@@ -124,82 +140,100 @@ public actor CaptureStore {
         }
         try payload.validate()
         try target.validate()
-        try database.execute("BEGIN IMMEDIATE")
-        do {
+        return try database.transaction {
             if let old = try record(draft.id), old.state != .draft {
                 throw PeerError.invalid("这份材料已经进入待办，请查看原提交。")
             }
             var frozen = draft
             frozen.target = target
+            frozen.imageStorageID = imageStorageID
+            frozen.directGraphV1 = CaptureRecord.DirectGraphV1()
             frozen.state = .pending
             frozen.message = nil
             frozen.updatedAt = Date()
             try save(frozen)
-            try database.execute("COMMIT")
             return frozen
-        } catch {
-            try? database.execute("ROLLBACK")
-            throw error
         }
     }
 
-    public func markDispatch(_ id: UUID) throws -> CaptureRecord {
-        guard var value = try record(id), [.pending, .unknown].contains(value.state),
-            value.payload != nil, value.target != nil
-        else {
-            throw PeerError.invalid("待办当前不能发送。")
+    public func markDispatch(_ id: UUID, reservation: BlockIDReservation? = nil) throws
+        -> CaptureRecord
+    {
+        try database.transaction {
+            guard var value = try record(id), [.pending, .unknown].contains(value.state),
+                let payload = value.payload, value.target != nil
+            else {
+                throw PeerError.invalid("待办当前不能发送。")
+            }
+            // Another queue may already have reserved IDs for this frozen submission.
+            if let direct = value.directGraphV1, direct.reservation == nil {
+                guard let reservation,
+                    reservation.ids.count == CaptureGraph(materials: payload).blocks.count,
+                    Set(reservation.ids).count == reservation.ids.count,
+                    reservation.ids.allSatisfy({ $0 > 0 })
+                else {
+                    throw PeerError.invalid("待办缺少预留的资料标识。")
+                }
+                value.directGraphV1?.reservation = reservation
+            }
+            // Persist the reservation and uncertainty together before sending the write.
+            value.state = .unknown
+            value.attempts += 1
+            value.updatedAt = Date()
+            try save(value)
+            return value
         }
-        // Persist uncertainty before network dispatch, so process death never loses it.
-        value.state = .unknown
-        value.attempts += 1
-        value.updatedAt = Date()
-        try save(value)
-        return value
     }
 
     public func report(_ id: UUID, state: CaptureRecord.State, message: String) throws {
-        guard !deletedIDs.contains(id) else { return }
-        guard var value = try record(id) else { throw PeerError.invalid("找不到待办。") }
-        // A late failure must not resume an intention the user already cancelled or deleted.
-        guard value.state != .cancelled else { return }
-        guard value.state != .draft, value.state != .confirmed,
-            [.pending, .unknown, .needsAction].contains(state)
-        else {
-            throw PeerError.invalid("待办状态不可变更。")
+        try database.transaction {
+            guard !deletedIDs.contains(id) else { return }
+            guard var value = try record(id) else { throw PeerError.invalid("找不到待办。") }
+            // A late failure must not resume an intention the user already cancelled or deleted.
+            guard value.state != .cancelled, value.state != .confirmed else { return }
+            guard value.state != .draft,
+                [.pending, .unknown, .needsAction].contains(state)
+            else {
+                throw PeerError.invalid("待办状态不可变更。")
+            }
+            value.state = state
+            value.message = message
+            value.updatedAt = Date()
+            try save(value)
         }
-        value.state = state
-        value.message = message
-        value.updatedAt = Date()
-        try save(value)
     }
 
     public func retry(_ id: UUID) throws {
-        guard var value = try record(id),
-            value.state != .draft, value.state != .confirmed
-        else {
-            throw PeerError.invalid("这份材料无需重试。")
+        try database.transaction {
+            guard var value = try record(id),
+                value.state != .draft, value.state != .confirmed
+            else {
+                throw PeerError.invalid("这份材料无需重试。")
+            }
+            value.state = value.attempts == 0 ? .pending : .unknown
+            value.message = "使用原提交身份重新确认。"
+            value.updatedAt = Date()
+            try save(value)
         }
-        value.state = value.attempts == 0 ? .pending : .unknown
-        value.message = "使用原提交身份重新确认。"
-        value.updatedAt = Date()
-        try save(value)
     }
 
     @discardableResult
     public func cancel(_ id: UUID) throws -> CaptureRecord {
-        guard var value = try record(id),
-            [.pending, .unknown, .needsAction, .cancelled].contains(value.state)
-        else {
-            throw PeerError.invalid("这份材料已经收入或不是待办，请刷新后查看。")
+        try database.transaction {
+            guard var value = try record(id),
+                [.pending, .unknown, .needsAction, .cancelled].contains(value.state)
+            else {
+                throw PeerError.invalid("这份材料已经收入或不是待办，请刷新后查看。")
+            }
+            value.state = .cancelled
+            value.message =
+                value.attempts == 0
+                ? "尚未发送。材料保留在本机，可继续收入。"
+                : "已停止后续发送；此前请求可能已收入。继续收入时会先到原信息库核对。"
+            value.updatedAt = Date()
+            try save(value)
+            return value
         }
-        value.state = .cancelled
-        value.message =
-            value.attempts == 0
-            ? "尚未发送。材料保留在本机，可继续收入。"
-            : "已停止后续发送；此前请求可能已收入。继续收入时会先核对原 Capture 根。"
-        value.updatedAt = Date()
-        try save(value)
-        return value
     }
 
     public func deleteRecord(_ id: UUID) throws {
@@ -209,18 +243,35 @@ public actor CaptureStore {
 
     public func confirm(_ id: UUID, result: CaptureResult) throws {
         guard !deletedIDs.contains(id) else { return }
-        guard var value = try record(id), value.state != .draft,
-            result.submissionID == id
-        else {
-            throw PeerError.invalid("提交结果与本机记录不匹配。")
+        try database.transaction {
+            guard var value = try record(id), value.state != .draft,
+                result.submissionID == id
+            else {
+                throw PeerError.invalid("提交结果与本机记录不匹配。")
+            }
+            if value.state == .confirmed {
+                guard value.result == result else {
+                    throw PeerError.invalid("提交结果与已收入记录不匹配。")
+                }
+                return
+            }
+            if let direct = value.directGraphV1, let payload = value.payload {
+                let materialIDs =
+                    direct.reservation.map {
+                        Array($0.ids.prefix(CaptureGraph.materialCount(for: payload)))
+                    } ?? []
+                guard !materialIDs.isEmpty, result.blockIDs == materialIDs else {
+                    throw PeerError.invalid("提交结果与预留的资料标识不匹配。")
+                }
+            }
+            value.result = result
+            value.state = .confirmed
+            value.message = nil
+            value.payload = nil
+            value.directGraphV1 = nil
+            value.updatedAt = Date()
+            try save(value)
         }
-        value.result = result
-        value.state = .confirmed
-        value.message = nil
-        value.payload = nil
-        value.updatedAt = Date()
-        // One row replacement atomically keeps the receipt while discarding local material.
-        try save(value)
     }
 
     public func updateWebAddress(_ id: UUID, address: String) throws -> CaptureRecord {

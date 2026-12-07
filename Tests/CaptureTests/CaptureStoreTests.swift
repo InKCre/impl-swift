@@ -59,7 +59,10 @@ struct CaptureStoreTests {
         #expect(retained.payload?.submissionID == draft.id)
         try await store.retry(draft.id)
         #expect(try await store.pendingRecords().map(\.id) == [draft.id])
-        #expect(try await store.markDispatch(draft.id).id == draft.id)
+        #expect(
+            try await store.markDispatch(
+                draft.id, reservation: BlockIDReservation(ids: [42], sequenceGeneration: 1)
+            ).id == draft.id)
         #expect(try await store.pendingRecords().first?.state == .unknown)
     }
 
@@ -74,7 +77,8 @@ struct CaptureStoreTests {
             target: ConnectionTarget(
                 host: "example.test", database: "inkcre", username: "inkcre_core")
         )
-        _ = try await store.markDispatch(draft.id)
+        _ = try await store.markDispatch(
+            draft.id, reservation: BlockIDReservation(ids: [42], sequenceGeneration: 1))
         try await store.cancel(draft.id)
         try await store.report(draft.id, state: .unknown, message: "迟到的失败")
         let cancelled = try #require(try await store.record(draft.id))
@@ -160,13 +164,15 @@ struct CaptureStoreTests {
             ))
         try await store.saveDraft(draft)
         _ = try await store.freeze(draft, target: target)
-        _ = try await store.markDispatch(draft.id)
+        _ = try await store.markDispatch(
+            draft.id, reservation: BlockIDReservation(ids: [42, 43, 44], sequenceGeneration: 1))
         try await ConnectionSettings(url: directory.appendingPathComponent("connection.json")).save(
             ConnectionTarget(host: "two.example", database: "inkcre", username: "inkcre_core"))
         let reopened = try CaptureStore(url: url)
         let recovered = try #require(try await reopened.record(draft.id))
         #expect(recovered.state == .unknown)
         #expect(recovered.target == target)
+        #expect(recovered.directGraphV1?.reservation?.ids == [42, 43, 44])
         #expect(recovered.payload?.materials[0].text == draft.payload?.materials[0].text)
         #expect(recovered.payload?.materials[1].data == image)
         #expect(recovered.payload?.annotation == "自己的想法")
@@ -188,9 +194,10 @@ struct CaptureStoreTests {
             target: ConnectionTarget(
                 host: "example.test", database: "inkcre", username: "inkcre_core")
         )
-        _ = try await store.markDispatch(draft.id)
+        _ = try await store.markDispatch(
+            draft.id, reservation: BlockIDReservation(ids: [123], sequenceGeneration: 1))
         let result = CaptureResult(
-            submissionID: draft.id, rootBlockID: 123,
+            submissionID: draft.id, blockIDs: [123],
             committedAt: Date(timeIntervalSince1970: 1_780_000_000)
         )
         try await store.confirm(draft.id, result: result)
@@ -201,6 +208,33 @@ struct CaptureStoreTests {
         #expect(try await reopened.pendingRecords().isEmpty)
         #expect(recovered.result == result)
         await #expect(throws: PeerError.self) { try await reopened.retry(draft.id) }
+    }
+
+    @Test func concurrentDispatchesUseTheFirstSavedReservation() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("capture.sqlite")
+        let first = try CaptureStore(url: url)
+        let second = try CaptureStore(url: url)
+        let record = try await first.freeze(
+            CaptureRecord(payload: CapturePayload(materials: [Material(text: "同一份材料")])),
+            target: ConnectionTarget(host: "example.test", database: "inkcre", username: "test"))
+        async let a = first.markDispatch(
+            record.id, reservation: BlockIDReservation(ids: [24], sequenceGeneration: 1))
+        async let b = second.markDispatch(
+            record.id, reservation: BlockIDReservation(ids: [25], sequenceGeneration: 1))
+        let (one, two) = try await (a, b)
+        let saved = try #require(try await first.record(record.id))
+        #expect(one.directGraphV1?.reservation?.ids == two.directGraphV1?.reservation?.ids)
+        #expect(saved.directGraphV1?.reservation?.ids == one.directGraphV1?.reservation?.ids)
+        #expect(saved.attempts == 2)
+        await #expect(throws: PeerError.self) {
+            try await first.confirm(
+                record.id,
+                result: CaptureResult(submissionID: record.id, blockIDs: [99], committedAt: Date()))
+        }
+        #expect(try await second.record(record.id)?.payload != nil)
     }
 
     @Test func emptyDraftCannotEraseAnAlreadyFrozenIntention() async throws {

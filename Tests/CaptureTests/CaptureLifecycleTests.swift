@@ -19,11 +19,15 @@ private actor PausedRecovery: CaptureWriting {
     func prepare(_ record: CaptureRecord, credentials: DatabaseCredentials) async throws {
         if pausePreparation { await pause() }
     }
+    func reserveBlockIDs(_ record: CaptureRecord, credentials: DatabaseCredentials) async throws
+        -> BlockIDReservation
+    { BlockIDReservation(ids: [42], sequenceGeneration: 1) }
+
     func recover(_ record: CaptureRecord, credentials: DatabaseCredentials) async throws
         -> CaptureResult?
     {
         if let pausedTarget, record.target?.id != pausedTarget {
-            return CaptureResult(submissionID: record.id, rootBlockID: 123, committedAt: Date())
+            return CaptureResult(submissionID: record.id, blockIDs: [123], committedAt: Date())
         }
         await pause()
         return nil
@@ -70,7 +74,8 @@ private actor PausedRecovery: CaptureWriting {
         let frozen = try await store.freeze(
             CaptureRecord(payload: CapturePayload(materials: [Material(text: text)])),
             target: target)
-        _ = try await store.markDispatch(frozen.id)
+        _ = try await store.markDispatch(
+            frozen.id, reservation: BlockIDReservation(ids: [123], sequenceGeneration: 1))
     }
     let writer = PausedRecovery()
     let queue = CaptureQueue(
@@ -108,7 +113,8 @@ private actor PausedRecovery: CaptureWriting {
         let frozen = try await store.freeze(
             CaptureRecord(payload: CapturePayload(materials: [Material(text: target.database)])),
             target: target)
-        _ = try await store.markDispatch(frozen.id)
+        _ = try await store.markDispatch(
+            frozen.id, reservation: BlockIDReservation(ids: [123], sequenceGeneration: 1))
         ids.append(frozen.id)
     }
     let writer = PausedRecovery(pausedTarget: first.id)
@@ -138,6 +144,10 @@ private actor PreparedCaptureWriter: CaptureWriting {
     func prepare(_ record: CaptureRecord, credentials: DatabaseCredentials) async throws {
         try await writer.prepare(record, credentials: credentials)
     }
+    func reserveBlockIDs(_ record: CaptureRecord, credentials: DatabaseCredentials) async throws
+        -> BlockIDReservation
+    { BlockIDReservation(ids: [42], sequenceGeneration: 1) }
+
     func recover(_ record: CaptureRecord, credentials: DatabaseCredentials) async throws
         -> CaptureResult?
     {
@@ -148,7 +158,7 @@ private actor PreparedCaptureWriter: CaptureWriting {
         -> CaptureResult
     {
         dispatches += 1
-        return CaptureResult(submissionID: record.id, rootBlockID: 42, committedAt: Date())
+        return CaptureResult(submissionID: record.id, blockIDs: [42], committedAt: Date())
     }
 }
 

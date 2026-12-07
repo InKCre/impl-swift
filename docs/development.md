@@ -30,6 +30,10 @@ bash scripts/check-core.sh
 
 设置所需变量后运行 `bash scripts/check.sh`，从结果确认目标用例实际执行。需要检查布局时，可设置 `INKCRE_LAYOUT_EVIDENCE_DIR` 保存测试渲染的窗口图片。隐藏 AppKit 窗口用于检查布局。系统权限、前台焦点、真实选区和多屏交互须在签名应用中用合成材料验收。
 
+使用可弃置的 WebDAV 集合验证 Capture 外部存储时，同时设置 `INKCRE_CAPTURE_TEST_WEBDAV_ENDPOINT`、`INKCRE_CAPTURE_TEST_WEBDAV_USERNAME` 和 `INKCRE_CAPTURE_TEST_WEBDAV_PASSWORD`。测试需要数据库目录中的 `webdav` 和 `writable_pool` 类型，使用上述 Capture 数据库变量，会创建测试存储、写入图片并从实际地址读回原图。见[外部存储测试](../Tests/CaptureTests/LiveStorageTests.swift)。
+
+验证开发库重置后的 Capture 恢复时，另设 `INKCRE_CAPTURE_RESET_TEST_DATABASE` 指向专用可弃置数据库，并用 `INKCRE_CAPTURE_RESET_TEST_OWNER` 和 `INKCRE_CAPTURE_RESET_TEST_OWNER_PASSWORD` 提供该库的迁移角色。用例会清空该库的 Block 及依赖数据，然后验证同一 ID 被复用时待办仍保留原材料。
+
 ### Keychain 验收
 
 [CredentialStoreTests](../Tests/CaptureTests/CredentialStoreTests.swift) 自行创建并清理临时文件型 Keychain，无需人提供密码或解锁日用 Keychain。它覆盖后台拒绝未授权条目、会话复用和显式重新授权。测试中的 `security add-generic-password -T` 用来构造未授权的反例。

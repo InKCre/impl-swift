@@ -51,7 +51,7 @@ struct CaptureRecordSettings: View {
                             } else {
                                 let updated = try await model.updateWebAddress(value, for: record)
                                 dismiss()
-                                model.openResult(updated)
+                                if updated.result?.blockIDs.count == 1 { model.openResult(updated) }
                             }
                         } catch { issue = error.localizedDescription }
                     }
@@ -66,7 +66,9 @@ struct CaptureRecordSettings: View {
     }
 
     private var saveTitle: String {
-        if field == .webAddress { return "保存并打开" }
+        if field == .webAddress {
+            return record.result?.blockIDs.count == 1 ? "保存并打开" : "保存"
+        }
         return record.state == .cancelled ? "保存并继续收入" : "保存并重试"
     }
 }

@@ -139,12 +139,27 @@ public struct CapturePayload: Codable, Sendable {
 
 public struct CaptureResult: Codable, Sendable, Equatable {
     public let submissionID: UUID
-    public let rootBlockID: Int
+    private let legacyRootBlockID: Int?
+    private let materialBlockIDs: [Int]?
+    public var blockIDs: [Int] { materialBlockIDs ?? legacyRootBlockID.map { [$0] } ?? [] }
     public let committedAt: Date
 
     public init(submissionID: UUID, rootBlockID: Int, committedAt: Date) {
+        self.init(
+            submissionID: submissionID, legacyRootBlockID: rootBlockID, committedAt: committedAt)
+    }
+
+    public init(submissionID: UUID, blockIDs: [Int], committedAt: Date) {
+        self.init(submissionID: submissionID, materialBlockIDs: blockIDs, committedAt: committedAt)
+    }
+
+    private init(
+        submissionID: UUID, legacyRootBlockID: Int? = nil, materialBlockIDs: [Int]? = nil,
+        committedAt: Date
+    ) {
         self.submissionID = submissionID
-        self.rootBlockID = rootBlockID
+        self.legacyRootBlockID = legacyRootBlockID
+        self.materialBlockIDs = materialBlockIDs
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         self.committedAt = formatter.date(from: formatter.string(from: committedAt))!
@@ -152,7 +167,8 @@ public struct CaptureResult: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case submissionID = "submission_id"
-        case rootBlockID = "root_block_id"
+        case legacyRootBlockID = "root_block_id"
+        case materialBlockIDs = "block_ids"
         case committedAt = "committed_at"
     }
 }
@@ -164,6 +180,12 @@ public struct CaptureRecord: Codable, Sendable, Identifiable {
     public let id: UUID
     public var payload: CapturePayload?
     public var target: ConnectionTarget?
+    public internal(set) var imageStorageID: Int32?
+    struct DirectGraphV1: Codable, Sendable {
+        var reservation: BlockIDReservation?
+    }
+    // Missing means the submission was frozen by a legacy writer.
+    var directGraphV1: DirectGraphV1?
     public var state: State
     public var result: CaptureResult?
     public var message: String?

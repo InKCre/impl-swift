@@ -45,10 +45,12 @@ struct CaptureInteractionTests {
             old,
             target: ConnectionTarget(
                 host: "fixture.test", database: "inkcre", username: "inkcre_core"))
+        _ = try await model.store.markDispatch(
+            old.id, reservation: BlockIDReservation(ids: [42], sequenceGeneration: 1))
         try await model.store.confirm(
             old.id,
             result: CaptureResult(
-                submissionID: old.id, rootBlockID: 42, committedAt: Date()
+                submissionID: old.id, blockIDs: [42], committedAt: Date()
             ))
         model.newThought()
         for _ in 0..<100 where model.submitting { try await Task.sleep(for: .milliseconds(10)) }
@@ -257,8 +259,10 @@ struct CaptureInteractionTests {
         try await model.connections.save(active)
         let draft = CaptureRecord(payload: CapturePayload(materials: [Material(text: "历史记录")]))
         _ = try await model.store.freeze(draft, target: original)
+        _ = try await model.store.markDispatch(
+            draft.id, reservation: BlockIDReservation(ids: [42], sequenceGeneration: 1))
         let receipt = CaptureResult(
-            submissionID: draft.id, rootBlockID: 42, committedAt: Date())
+            submissionID: draft.id, blockIDs: [42], committedAt: Date())
         try await model.store.confirm(draft.id, result: receipt)
         let confirmed = try #require(try await model.store.record(draft.id))
         let updated = try await model.updateWebAddress("https://original-web.test", for: confirmed)
@@ -307,6 +311,40 @@ struct CaptureInteractionTests {
             host: "other.test", database: "other", username: "inkcre_core",
             webURL: URL(string: "https://other.test"))
         #expect(model.resultURL(for: record) == nil)
+    }
+
+    @Test func oneReopenedRecordLinksDirectlyToEachMaterial() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let context = PeerHostContext(identity: "dev.inkcre.link.\(UUID())", directory: directory)
+        let writer = CaptureWriter(database: context.database)
+        let model = try CaptureModel(directory: directory, context: context, writer: writer)
+        defer { model.cancelWork() }
+        let target = ConnectionTarget(
+            host: "fixture.test", database: "inkcre", username: "test",
+            webURL: URL(string: "https://fixture.test"))
+        let draft = CaptureRecord(
+            payload: CapturePayload(materials: [
+                Material(text: "第一份"), Material(text: "第二份"),
+            ]))
+        _ = try await model.store.freeze(draft, target: target)
+        _ = try await model.store.markDispatch(
+            draft.id, reservation: BlockIDReservation(ids: [68, 63], sequenceGeneration: 1))
+        try await model.store.confirm(
+            draft.id,
+            result: CaptureResult(submissionID: draft.id, blockIDs: [68, 63], committedAt: Date()))
+        let reopened = try CaptureModel(directory: directory, context: context, writer: writer)
+        defer { reopened.cancelWork() }
+        let record = try #require(try await reopened.store.record(draft.id))
+        #expect(record.result?.blockIDs == [68, 63])
+        #expect(
+            reopened.resultURL(for: record, blockID: 68)?.path
+                == "/info-base/list/blocks/68/content")
+        #expect(
+            reopened.resultURL(for: record, blockID: 63)?.path
+                == "/info-base/list/blocks/63/content")
+        #expect(reopened.resultURL(for: record, blockID: 69) == nil)
     }
 
     @Test func commandAvailabilityFollowsEditorContentAndPresentation() throws {
@@ -456,6 +494,10 @@ private actor JourneyWriter: CaptureWriting {
     func prepare(_ record: CaptureRecord, credentials: DatabaseCredentials) async throws {
         _ = try credentials.read(for: record.target!.id)
     }
+    func reserveBlockIDs(_ record: CaptureRecord, credentials: DatabaseCredentials) async throws
+        -> BlockIDReservation
+    { BlockIDReservation(ids: [42], sequenceGeneration: 1) }
+
     func recover(_ record: CaptureRecord, credentials: DatabaseCredentials) async throws
         -> CaptureResult?
     {
@@ -469,6 +511,6 @@ private actor JourneyWriter: CaptureWriting {
         let secret = try credentials.read(for: record.target!.id)
         calls.append(Call(kind: "submit", record: record, secret: secret))
         return CaptureResult(
-            submissionID: record.id, rootBlockID: 42, committedAt: Date())
+            submissionID: record.id, blockIDs: [42], committedAt: Date())
     }
 }
