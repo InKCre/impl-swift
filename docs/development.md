@@ -6,6 +6,8 @@
 
 使用当次任务独占、可弃置的开发数据库。先按[数据库运行纪律](https://github.com/InKCre/docs/blob/main/20-product-tdd/peer-database-runtime-contract.md)确认协议及运行角色。配置应和日常数据隔离，由测试入口读取。验收记录明确目标用例实际执行。
 
+运行[本地文件归档用例](../Tests/LocalFilesTests/OriginalArchiveTests.swift)时，通过 `INKCRE_FILES_TEST_DATABASE`、`INKCRE_FILES_TEST_PASSWORD`、`INKCRE_FILES_TEST_PORT`（默认 `55483`）连接测试数据库，另用 `INKCRE_FILES_TEST_WEBDAV_ENDPOINT`、`INKCRE_FILES_TEST_WEBDAV_USERNAME` 和 `INKCRE_FILES_TEST_WEBDAV_PASSWORD` 指定当次测试独占的可写 WebDAV 目录。用例写入合成对象，检查原件移除后仍可逐字节取回各版本。
+
 ## 开发签名
 
 反复验证系统权限时固定签名身份与安装位置。使用测试应用及合成材料核对原生目录授权、焦点和 Keychain 读写。Keychain 访问验证由实际候选应用写入测试凭据后回读。静态检查或预置凭据只能证明各自覆盖的边界。
