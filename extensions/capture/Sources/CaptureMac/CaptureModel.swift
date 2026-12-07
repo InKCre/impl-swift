@@ -514,13 +514,17 @@ final class CaptureModel: ObservableObject {
         }
     }
 
-    func resultURL(for record: CaptureRecord) -> URL? {
-        guard let result = record.result,
-            let target = record.target
+    func resultWebAddress(for record: CaptureRecord) -> URL? {
+        guard let target = record.target else { return nil }
+        return target.webURL ?? (connection?.peerID == target.peerID ? connection?.webURL : nil)
+    }
+
+    func resultURL(for record: CaptureRecord, blockID: Int? = nil) -> URL? {
+        guard let ids = record.result?.blockIDs,
+            let id = blockID ?? (ids.count == 1 ? ids.first : nil), ids.contains(id),
+            var url = resultWebAddress(for: record)
         else { return nil }
-        let base = target.webURL ?? (connection?.peerID == target.peerID ? connection?.webURL : nil)
-        guard var url = base else { return nil }
-        for part in ["info-base", "list", "blocks", String(result.rootBlockID), "content"] {
+        for part in ["info-base", "list", "blocks", String(id), "content"] {
             url.appendPathComponent(part)
         }
         return url

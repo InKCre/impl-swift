@@ -25,16 +25,11 @@ func captureQueuesImagesInConcreteWritableStorageAndReadsOriginalBytes() async t
     let db = PeerDatabase()
     let pg = try await db.client(for: target, password: password)
     let writer = CaptureWriter(database: db)
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    let service = "dev.inkcre.capture-storage.acceptance.\(UUID().uuidString)"
-    let credentials = CredentialStore(service: service)
+    let keychain = try CredentialStoreTests.Fixture()
+    let directory = keychain.directory
+    let credentials = CredentialStore(
+        service: "dev.inkcre.capture-storage.acceptance.\(UUID())", keychain: keychain.keychain)
     let connections = ConnectionSettings(url: directory.appendingPathComponent("connection.json"))
-    defer {
-        SecItemDelete(
-            [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
-                as CFDictionary)
-        try? FileManager.default.removeItem(at: directory)
-    }
     try await connections.save(target)
     try credentials.save(password, for: target.id)
 
@@ -79,15 +74,11 @@ func captureQueuesImagesInConcreteWritableStorageAndReadsOriginalBytes() async t
         let saved = try #require(try await reopened.record(pending.id))
         #expect(saved.state == .confirmed && saved.payload == nil, "\(saved.message ?? "")")
         let result = try #require(saved.result)
-        #expect(try await writer.submit(pending, secret: password) == result)
-        #expect(try await writer.recover(pending, secret: password) == result)
+        let imageID = try #require(result.blockIDs.first)
+        #expect(result.blockIDs.count == 1)
         let rows = try await pg.query(
-            """
-            SELECT b.storage,b.content FROM inkcre.relations r
-             JOIN inkcre.relations c ON c.from_=r.to_ AND c.content='content'
-             JOIN inkcre.blocks b ON b.id=c.to_ AND b.resolver='core.image.v1'
-            WHERE r.from_=\(result.rootBlockID)
-            """)
+            "SELECT storage,content FROM inkcre.blocks WHERE id=\(imageID) AND resolver='core.image.v1'"
+        )
         let (storage, pointer) = try #require(
             try await rows.decode((Int32, String).self).first { _ in true })
         #expect(members.contains(storage))

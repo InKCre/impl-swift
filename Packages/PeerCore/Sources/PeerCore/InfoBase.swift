@@ -24,6 +24,16 @@ public struct GraphRelation: Sendable, Encodable {
     }
 }
 
+public struct BlockIDReservation: Codable, Sendable, Equatable {
+    public let ids: [Int]
+    public let sequenceGeneration: Int
+
+    public init(ids: [Int], sequenceGeneration: Int) {
+        self.ids = ids
+        self.sequenceGeneration = sequenceGeneration
+    }
+}
+
 /// Uses the caller's transaction; storage pointers and byte mechanics belong to the Host.
 public enum InfoBase {
     public static func createBlock(
@@ -56,9 +66,48 @@ public enum InfoBase {
             logger: PeerDatabase.logger)
     }
 
+    public static func reserveBlockIDs(_ count: Int, on connection: PostgresConnection)
+        async throws -> BlockIDReservation
+    {
+        let rows = try await connection.query(
+            """
+            SELECT nextval(pg_get_serial_sequence('inkcre.blocks', 'id'))
+            FROM generate_series(1, \(count)::integer)
+            """, logger: PeerDatabase.logger)
+        var ids: [Int] = []
+        for try await id in rows.decode(Int.self) { ids.append(id) }
+        let generation = try await connection.query(
+            "SELECT pg_relation_filenode(pg_get_serial_sequence('inkcre.blocks','id')::regclass)::bigint",
+            logger: PeerDatabase.logger)
+        for try await value in generation.decode(Int.self) {
+            return BlockIDReservation(ids: ids, sequenceGeneration: value)
+        }
+        throw PeerError.connection("信息库未返回 Block 标识的分配代际。")
+    }
+
+    /// Looks up an atomic write by exclusive IDs in the same sequence generation.
+    public static func committedBlockDate(
+        for reservation: BlockIDReservation, on connection: PostgresConnection
+    ) async throws -> Date? {
+        // TRUNCATE ... RESTART IDENTITY locks blocks exclusively and gives its sequence a new filenode.
+        let rows = try await connection.query(
+            """
+            SELECT pg_relation_filenode(pg_get_serial_sequence('inkcre.blocks','id')::regclass)::bigint,
+              (SELECT created_at FROM inkcre.blocks WHERE id=ANY(\(reservation.ids)::integer[]) LIMIT 1)
+            """, logger: PeerDatabase.logger)
+        for try await (generation, date) in rows.decode((Int, Date?).self) {
+            guard generation == reservation.sequenceGeneration else {
+                throw PeerError.needsAction("原信息库的资料标识已重置，无法确认这次收入。原材料可导出后重新采集。")
+            }
+            return date
+        }
+        throw PeerError.outcomeUnknown
+    }
+
     public static func persist(
         blocks: [GraphBlock], relations: [GraphRelation],
-        blobs: [Int: Data], staged: StagedBinaryBlobs? = nil, on connection: PostgresConnection
+        blobs: [Int: Data], staged: StagedBinaryBlobs? = nil, reservedIDs: [Int: Int]? = nil,
+        on connection: PostgresConnection
     ) async throws -> [Int: Int] {
         var ids: [Int: Int] = [:]
         for block in blocks {
@@ -75,11 +124,22 @@ public enum InfoBase {
                 content = "{\"blob_id\":\"\(blobID.uuidString.lowercased())\"}"
                 storage = staged?.postgresIDs[block.id] ?? BinaryStorageTarget.defaultID
             }
-            let rows = try await connection.query(
-                """
-                INSERT INTO inkcre.blocks(resolver,content,storage) VALUES (\(block.resolver),\(content),\(storage)) RETURNING id
-                """, logger: PeerDatabase.logger)
-            for try await id in rows.decode(Int.self) { ids[block.id] = id }
+            if let reservedIDs {
+                guard let id = reservedIDs[block.id] else {
+                    throw PeerError.invalid("提交图缺少预留的 Block 标识。")
+                }
+                try await connection.query(
+                    """
+                    INSERT INTO inkcre.blocks(id,resolver,content,storage) VALUES (\(id),\(block.resolver),\(content),\(storage))
+                    """, logger: PeerDatabase.logger)
+                ids[block.id] = id
+            } else {
+                let rows = try await connection.query(
+                    """
+                    INSERT INTO inkcre.blocks(resolver,content,storage) VALUES (\(block.resolver),\(content),\(storage)) RETURNING id
+                    """, logger: PeerDatabase.logger)
+                for try await id in rows.decode(Int.self) { ids[block.id] = id }
+            }
         }
         for relation in relations {
             guard let from = ids[relation.from_], let to = ids[relation.to_] else {

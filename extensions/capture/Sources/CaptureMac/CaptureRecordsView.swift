@@ -55,18 +55,33 @@ struct CaptureRecordsView: View {
                                     if let target = record.target {
                                         Text(target.name).font(.caption).foregroundStyle(.secondary)
                                     }
-                                    if let result = record.result {
-                                        Text("Block \(result.rootBlockID)").font(.caption)
-                                            .textSelection(.enabled)
+                                    let blockIDs = record.result?.blockIDs ?? []
+                                    if blockIDs.count == 1, let id = blockIDs.first {
+                                        Text("Block \(id)").font(.caption).textSelection(.enabled)
+                                    } else if blockIDs.count > 1,
+                                        model.resultWebAddress(for: record) != nil
+                                    {
+                                        DisclosureGroup("打开资料（\(blockIDs.count) 项）") {
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                ForEach(blockIDs, id: \.self) { id in
+                                                    if let url = model.resultURL(
+                                                        for: record, blockID: id)
+                                                    {
+                                                        Link("打开 Block \(id)", destination: url)
+                                                    }
+                                                }
+                                            }
+                                            .padding(.vertical, 4)
+                                        }
                                     }
                                     HStack {
                                         if record.state == .draft {
                                             Button("继续编辑") { model.resume(record) }
                                         } else if record.state == .confirmed {
-                                            if model.resultURL(for: record) == nil {
+                                            if model.resultWebAddress(for: record) == nil {
                                                 Button("配置 Web 地址…") { webRecord = record }
-                                            } else {
-                                                Button("打开") { model.openResult(record) }
+                                            } else if let url = model.resultURL(for: record) {
+                                                Link("打开", destination: url)
                                             }
                                         } else {
                                             Button(record.state == .cancelled ? "继续收入" : "立即重试") {

@@ -30,7 +30,7 @@ import Testing
         Bundle.module.url(
             forResource: "capture-v1", withExtension: "json", subdirectory: "Fixtures"))
     let fixture = try CaptureJSON.decode([Fixture].self, from: Data(contentsOf: url))[1]
-    let command = try CaptureCommit(fixture.payload)
+    let command = try LegacyCaptureCommit(fixture.payload)
     let graph = command.graph
     #expect(command.payload_digest == fixture.digest)
     #expect(graph.blocks.map(\.id) == [-1, -2, -3, -4, -5])
@@ -49,6 +49,44 @@ import Testing
     #expect(
         graph.relations.map(\.content) == ["material:0", "content", "material:1", "annotation"])
     #expect(graph.blobs.count == 1 && graph.blobs[-4] == fixture.payload.materials[1].data)
+}
+
+@Test func directGraphKeepsEachMaterialAndOnlyItsRealRelationships() throws {
+    struct Fixture: Decodable { let payload: CapturePayload }
+    let url = try #require(
+        Bundle.module.url(
+            forResource: "capture-v1", withExtension: "json", subdirectory: "Fixtures"))
+    var payload = try CaptureJSON.decode([Fixture].self, from: Data(contentsOf: url))[1].payload
+    payload.origin = CaptureOrigin(url: "https://example.test/page?q=A%20B&sort=asc#selection")
+    let graph = CaptureGraph(materials: payload)
+    #expect(
+        graph.blocks.map(\.resolver) == [
+            "core.text.v1", "core.image.v1", "core.text.v1", "core.markdown.v1",
+        ])
+    #expect(graph.blocks[0].content == payload.materials[0].text)
+    #expect(graph.blobs[-2] == payload.materials[1].data)
+    #expect(graph.blocks[2].content == payload.annotation)
+    #expect(graph.blocks[3].content == "<https://example.test/page?q=A%20B&sort=asc#selection>")
+    #expect(
+        graph.relations.map { "\($0.from_) \($0.to_) \($0.content)" } == [
+            "-1 -3 annotation", "-2 -3 annotation", "-1 -4 origin", "-2 -4 origin",
+        ])
+
+    let note = CaptureGraph(materials: CapturePayload(annotation: "自己的想法"))
+    #expect(note.blocks.map(\.content) == ["自己的想法"])
+    #expect(note.relations.isEmpty)
+    let screenshot = CaptureGraph(materials: CapturePayload(materials: [payload.materials[1]]))
+    #expect(screenshot.blocks.map(\.resolver) == ["core.image.v1"])
+    #expect(screenshot.relations.isEmpty)
+
+    for source in [nil, "javascript:alert(1)", "https://", "https://secret@example.test"] {
+        let original = CaptureGraph(
+            materials: CapturePayload(
+                origin: CaptureOrigin(applicationID: "test", title: "标题", url: source),
+                materials: [Material(text: "原文")]))
+        #expect(original.blocks.map(\.content) == ["原文"])
+        #expect(original.relations.isEmpty)
+    }
 }
 
 @Test func nativeValidationRejectsMismatchedImagesAndCountsUTF8Bytes() throws {

@@ -71,7 +71,16 @@ public actor CaptureQueue {
                     try await writer.prepare(outgoing, credentials: .keychain(credentials))
                 }
                 guard !isStopped, !Task.isCancelled else { return changed }
-                var dispatched = try await store.markDispatch(item.id)
+                let reservation: BlockIDReservation?
+                if let direct = item.directGraphV1, direct.reservation == nil {
+                    reservation = try await writer.reserveBlockIDs(
+                        outgoing, credentials: .keychain(credentials))
+                } else {
+                    reservation = nil
+                }
+                guard !isStopped, !Task.isCancelled else { return changed }
+                var dispatched = try await store.markDispatch(
+                    item.id, reservation: reservation)
                 dispatched.target = connection
                 changed = true
                 guard !isStopped, !Task.isCancelled else { return changed }

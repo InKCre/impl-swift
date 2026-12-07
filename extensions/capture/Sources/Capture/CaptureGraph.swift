@@ -2,18 +2,55 @@ import Foundation
 import PeerCore
 
 /// Capture owns this graph; the Host supplies transaction and storage mechanics.
-// Capture 的序列化字段遵循跨端图协议。
-// swift-format-ignore: AlwaysUseLowerCamelCase
-struct CaptureCommit: Sendable {
-    struct Graph: Sendable {
-        let root_local_id = -1
-        var blocks: [GraphBlock]
-        var relations: [GraphRelation] = []
-        var blobs: [Int: Data] = [:]
+struct CaptureGraph: Sendable {
+    var blocks: [GraphBlock] = []
+    var relations: [GraphRelation] = []
+    var blobs: [Int: Data] = [:]
+
+    init() {}
+
+    init(materials payload: CapturePayload) {
+        for material in payload.materials {
+            let id = -(blocks.count + 1)
+            if let bytes = material.data {
+                blocks.append(GraphBlock(id: id, resolver: "core.image.v1", content: ""))
+                blobs[id] = bytes
+            } else if let text = material.text {
+                blocks.append(GraphBlock(id: id, resolver: "core.text.v1", content: text))
+            }
+        }
+        let materialIDs = blocks.map(\.id)
+        if let annotation = payload.annotation, !annotation.isEmpty {
+            let id = -(blocks.count + 1)
+            blocks.append(GraphBlock(id: id, resolver: "core.text.v1", content: annotation))
+            relations += materialIDs.map {
+                GraphRelation(from_: $0, to_: id, content: "annotation")
+            }
+        }
+        if !materialIDs.isEmpty, let rawURL = payload.origin?.url,
+            let url = URL(string: rawURL, encodingInvalidCharacters: false),
+            let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+            let host = url.host(), !host.isEmpty, url.user() == nil, url.password() == nil,
+            !rawURL.contains(where: { $0.isWhitespace || "<>\\".contains($0) })
+        {
+            let id = -(blocks.count + 1)
+            blocks.append(
+                GraphBlock(id: id, resolver: "core.markdown.v1", content: "<\(url.absoluteString)>")
+            )
+            relations += materialIDs.map { GraphRelation(from_: $0, to_: id, content: "origin") }
+        }
     }
 
+    static func materialCount(for payload: CapturePayload) -> Int {
+        max(payload.materials.count, 1)
+    }
+}
+
+// Capture 的序列化字段遵循跨端图协议。
+// swift-format-ignore: AlwaysUseLowerCamelCase
+struct LegacyCaptureCommit: Sendable {
     let payload_digest: String
-    let graph: Graph
+    let graph: CaptureGraph
 
     init(_ payload: CapturePayload) throws {
         try payload.validate()
@@ -32,7 +69,8 @@ struct CaptureCommit: Sendable {
         func json<T: Encodable>(_ value: T) throws -> String {
             String(decoding: try CaptureJSON.encode(value), as: UTF8.self)
         }
-        var graph = Graph(blocks: [
+        var graph = CaptureGraph()
+        graph.blocks.append(
             GraphBlock(
                 id: -1, resolver: "extensions.capture.capture.v1",
                 content: try json(
@@ -42,7 +80,7 @@ struct CaptureCommit: Sendable {
                         captured_at: payload.capturedAt, entry: payload.entry,
                         origin: payload.origin))
             )
-        ])
+        )
         for (index, material) in payload.materials.enumerated() {
             let id = -(graph.blocks.count + 1)
             switch material.kind {
