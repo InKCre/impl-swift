@@ -116,7 +116,9 @@ public actor CaptureStore {
         try save(record)
     }
 
-    public func freeze(_ draft: CaptureRecord, target: ConnectionTarget) throws -> CaptureRecord {
+    public func freeze(
+        _ draft: CaptureRecord, target: ConnectionTarget, imageStorageID: Int32? = nil
+    ) throws -> CaptureRecord {
         guard !deletedIDs.contains(draft.id), draft.state == .draft,
             let payload = draft.payload, payload.submissionID == draft.id
         else {
@@ -131,6 +133,7 @@ public actor CaptureStore {
             }
             var frozen = draft
             frozen.target = target
+            frozen.imageStorageID = imageStorageID
             frozen.state = .pending
             frozen.message = nil
             frozen.updatedAt = Date()

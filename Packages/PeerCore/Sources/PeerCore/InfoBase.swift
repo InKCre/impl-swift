@@ -58,19 +58,22 @@ public enum InfoBase {
 
     public static func persist(
         blocks: [GraphBlock], relations: [GraphRelation],
-        blobs: [Int: Data], on connection: PostgresConnection
+        blobs: [Int: Data], staged: StagedBinaryBlobs? = nil, on connection: PostgresConnection
     ) async throws -> [Int: Int] {
         var ids: [Int: Int] = [:]
         for block in blocks {
             var content = block.content
-            var storage: Int? = nil
-            if let bytes = blobs[block.id] {
+            var storage: Int32? = nil
+            if let remote = staged?.remote[block.id] {
+                content = remote.pointer
+                storage = remote.id
+            } else if let bytes = blobs[block.id] {
                 let blobID = UUID()
                 try await connection.query(
                     "INSERT INTO inkcre.storage_blobs(id,data) VALUES (\(blobID),\(bytes))",
                     logger: PeerDatabase.logger)
                 content = "{\"blob_id\":\"\(blobID.uuidString.lowercased())\"}"
-                storage = -4
+                storage = staged?.postgresIDs[block.id] ?? BinaryStorageTarget.defaultID
             }
             let rows = try await connection.query(
                 """

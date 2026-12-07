@@ -164,6 +164,7 @@ public struct CaptureRecord: Codable, Sendable, Identifiable {
     public let id: UUID
     public var payload: CapturePayload?
     public var target: ConnectionTarget?
+    public internal(set) var imageStorageID: Int32?
     public var state: State
     public var result: CaptureResult?
     public var message: String?

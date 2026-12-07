@@ -95,38 +95,89 @@ public struct CaptureWriter: CaptureWriting {
         do {
             try await database.register(target, credentials: credentials)
             try await database.join(target, credentials: credentials, extension: Self.descriptor)
-            return try await database.withConnection(for: target, credentials: credentials) {
-                connection in
-                try await connection.withTransaction(logger: PeerDatabase.logger) { connection in
-                    try await PeerDatabase.requireSelection(
-                        Self.descriptor, peerID: target.peerID, on: connection)
-                    // Serialize retries of this submission before checking or writing its graph.
-                    try await connection.query(
-                        "SELECT pg_advisory_xact_lock(hashtextextended(\(record.id.uuidString.lowercased()),0))",
-                        logger: PeerDatabase.logger)
+            let staged: StagedBinaryBlobs?
+            if let storageID = record.imageStorageID, !command.graph.blobs.isEmpty {
+                let plan = try await database.withConnection(for: target, credentials: credentials)
+                {
+                    connection -> Preparation in
                     if let existing = try await Self.result(
                         from: connection.query(Self.lookup(record.id), logger: PeerDatabase.logger),
                         id: record.id, digest: command.payload_digest)
                     {
-                        return existing
+                        return .existing(existing)
                     }
-                    let ids = try await InfoBase.persist(
-                        blocks: command.graph.blocks, relations: command.graph.relations,
-                        blobs: command.graph.blobs,
-                        on: connection)
-                    guard let root = ids[command.graph.root_local_id] else {
-                        throw PeerError.invalid("采集图缺少根。")
-                    }
-                    let rows = try await connection.query(
-                        "SELECT created_at FROM inkcre.blocks WHERE id=\(root)",
-                        logger: PeerDatabase.logger)
-                    for try await date in rows.decode(Date.self) {
-                        return CaptureResult(
-                            submissionID: record.id, rootBlockID: root, committedAt: date)
-                    }
-                    throw PeerError.outcomeUnknown
+                    return .new(try await BinaryStorageTarget.resolve(storageID, on: connection))
                 }
+                switch plan {
+                case .existing(let existing): return existing
+                case .new(let storage): staged = try await storage.stage(command.graph.blobs)
+                }
+            } else {
+                staged = nil
             }
-        } catch { throw PeerDatabase.failure(error, dispatched: true) }
+            do {
+                let (result, wroteGraph) = try await persist(
+                    command, submissionID: record.id, target: target, credentials: credentials,
+                    staged: staged)
+                if !wroteGraph { await staged?.discardExternalObjects() }
+                return result
+            } catch {
+                // An uncertain COMMIT can already hold references to these objects.
+                if let transaction = error as? PostgresTransactionError,
+                    transaction.closureError != nil, transaction.rollbackError == nil,
+                    transaction.commitError == nil
+                {
+                    await staged?.discardExternalObjects()
+                }
+                throw error
+            }
+        } catch {
+            if PeerDatabase.isCancellation(error) { throw error }
+            throw PeerDatabase.failure(error, dispatched: true)
+        }
+    }
+
+    private enum Preparation: Sendable {
+        case existing(CaptureResult)
+        case new(BinaryStorageTarget)
+    }
+
+    private func persist(
+        _ command: CaptureCommit, submissionID: UUID, target: ConnectionTarget,
+        credentials: DatabaseCredentials, staged: StagedBinaryBlobs?
+    ) async throws -> (CaptureResult, Bool) {
+        try await database.withConnection(for: target, credentials: credentials) { connection in
+            try await connection.withTransaction(logger: PeerDatabase.logger) { connection in
+                try await PeerDatabase.requireSelection(
+                    Self.descriptor, peerID: target.peerID, on: connection)
+                // Serialize retries of this submission before checking or writing its graph.
+                try await connection.query(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(\(submissionID.uuidString.lowercased()),0))",
+                    logger: PeerDatabase.logger)
+                if let existing = try await Self.result(
+                    from: connection.query(Self.lookup(submissionID), logger: PeerDatabase.logger),
+                    id: submissionID, digest: command.payload_digest)
+                {
+                    return (existing, false)
+                }
+                let ids = try await InfoBase.persist(
+                    blocks: command.graph.blocks, relations: command.graph.relations,
+                    blobs: command.graph.blobs, staged: staged, on: connection)
+                guard let root = ids[command.graph.root_local_id] else {
+                    throw PeerError.invalid("采集图缺少根。")
+                }
+                let rows = try await connection.query(
+                    "SELECT created_at FROM inkcre.blocks WHERE id=\(root)",
+                    logger: PeerDatabase.logger)
+                for try await date in rows.decode(Date.self) {
+                    return (
+                        CaptureResult(
+                            submissionID: submissionID, rootBlockID: root, committedAt: date),
+                        true
+                    )
+                }
+                throw PeerError.outcomeUnknown
+            }
+        }
     }
 }

@@ -46,6 +46,8 @@ final class CaptureModel: ObservableObject {
     @Published var draft = CaptureRecord()
     @Published var records: [CaptureRecord] = []
     @Published var connection: ConnectionTarget?
+    @Published private var imageStorageChoices: [String: Int] =
+        UserDefaults.standard.dictionary(forKey: "capture.image-storage") as? [String: Int] ?? [:]
     @Published var error: String?
     @Published var saveStatus = "随时写下想法，或加入材料"
     @Published var submitting = false
@@ -80,6 +82,31 @@ final class CaptureModel: ObservableObject {
         queue = CaptureQueue(
             store: store, connections: context.connections, credentials: context.credentials,
             writer: writer)
+    }
+
+    func imageStorage(for target: ConnectionTarget) -> Int32 {
+        imageStorageChoices[target.id.uuidString].flatMap(Int32.init(exactly:))
+            ?? BinaryStorageTarget.defaultID
+    }
+
+    func selectImageStorage(_ id: Int32, for target: ConnectionTarget) {
+        imageStorageChoices[target.id.uuidString] =
+            id == BinaryStorageTarget.defaultID ? nil : Int(id)
+        UserDefaults.standard.set(imageStorageChoices, forKey: "capture.image-storage")
+    }
+
+    func imageStorageOptions(for target: ConnectionTarget) async throws -> [BinaryStorageTarget
+        .Option]
+    {
+        do {
+            return try await context.database.withConnection(
+                for: target, credentials: .keychain(credentials)
+            ) {
+                connection in try await BinaryStorageTarget.options(on: connection)
+            }
+        } catch {
+            throw PeerDatabase.failure(error)
+        }
     }
 
     func canPerform(_ action: ShortcutAction, isEditor: Bool, isQuickPanel: Bool) -> Bool {
@@ -300,9 +327,12 @@ final class CaptureModel: ObservableObject {
         }
         submitting = true
         saveTask?.cancel()
+        let storageID = imageStorage(for: connection)
         perform { [self] in
             do {
-                let frozen = try await store.freeze(draft, target: connection)
+                let frozen = try await store.freeze(
+                    draft, target: connection,
+                    imageStorageID: storageID == BinaryStorageTarget.defaultID ? nil : storageID)
                 draft = CaptureRecord()
                 submissionStatusID = frozen.id
                 captureNotice = nil
