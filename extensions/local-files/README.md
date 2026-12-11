@@ -1,6 +1,6 @@
 # 本地文件 Swift 分发
 
-`LocalFiles` 拥有位置 URI、提取、Source 配置、对账和图更新；`LocalFilesMac` 拥有书签、FSEvents、监视生命周期及原生界面。Host 静态组合此扩展与 Capture。跨端正文与位置语义见[本地文件合同](https://github.com/InKCre/docs/blob/main/20-product-tdd/local-files-contract.md)。用户入口和可读取格式见[Mac 本地文件说明](../../docs/mac-app.md#本地文件)。
+`LocalFiles` 拥有位置 URI、提取、Source 配置、对账和图更新；`LocalFilesMac` 拥有书签、FSEvents、监视生命周期及原生界面。原生应用打包并加载此扩展。跨端正文与位置语义见[本地文件合同](https://github.com/InKCre/docs/blob/main/20-product-tdd/local-files-contract.md)。用户入口和可读取格式见[Mac 本地文件说明](../../docs/mac-app.md#本地文件)。
 
 Source 配置在 info-base，书签及原连接绑定见 [LocalFilesModel](Sources/LocalFilesMac/LocalFilesModel.swift)。先监视再扫描；通知合并为待核对状态，不保存事件日志。每 30 秒核对共享配置、待执行 Job 和失败扫描，正常监视不会每 30 秒重新读取所有文件。每轮使用 Host 的同一数据库会话，仅在尚无会话时从原连接的 Keychain 取密。停止等待当前文件事务和提取结束，再释放监视与目录访问。
 

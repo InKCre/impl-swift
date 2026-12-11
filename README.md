@@ -1,12 +1,12 @@
 # InKCre for Mac
 
-原生 macOS App，也是可直接连接共享信息库的 Peer。它从当前选区、剪贴板、单屏截图或手写想法采集材料，也可监视经授权的本地目录。应用可在离线时保存采集草稿，联网后通过原生 PostgreSQL 收入共享信息库。
+原生 macOS App，也是可直接连接共享信息库的 Peer。它监视经授权的本地目录，通过原生 PostgreSQL 将提取的资料收入共享信息库。
 
-- 使用应用时，从[配置连接、采集和恢复待办](docs/mac-app.md)开始。
+- 使用应用时，从[配置连接与管理本地目录](docs/mac-app.md)开始。
 - 开发、验收或打包时，从[工具链与检查入口](docs/development.md)开始。
-- 修改扩展时，查看 [Capture](extensions/capture/README.md) 或[本地文件](extensions/local-files/README.md)的 Swift 分发说明。
+- 修改扩展时，查看 [本地文件](extensions/local-files/README.md)的 Swift 分发说明。
 - 接入独立 Swift 库时，查看 [PeerCore](Packages/PeerCore/README.md) 和[最小消费者](Examples/CoreConsumer/Package.swift)。
-- 查阅资源与授权时，查看 [Mac 标识资源](extensions/capture/Sources/CaptureMac/Resources/Brand/README.md)与[开源许可及来源](THIRD_PARTY_NOTICES.md)。
+- 查阅资源与授权时，查看 [Mac 标识资源](Resources/Brand/README.md)与[开源许可及来源](THIRD_PARTY_NOTICES.md)。
 
 ## 构建与打开
 

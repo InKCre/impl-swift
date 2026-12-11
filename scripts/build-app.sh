@@ -26,9 +26,6 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 mkdir -p "$app/Contents/Resources"
 cp "$bin_path/InKCre" "$app/Contents/MacOS/InKCre"
-cp -R "$bin_path/InKCreCapture_Capture.bundle" "$app/Contents/Resources/"
-cp -R "$bin_path/InKCreCapture_CaptureMac.bundle" "$app/Contents/Resources/"
-cp -R "$bin_path/InKCreUI_InKCreLogoAssets.bundle" "$app/Contents/Resources/"
 cp -R "$bin_path/InKCreLocalFiles_LocalFiles.bundle" "$app/Contents/Resources/"
 for resource in "$bin_path"/swift-*.bundle; do
   [[ -d "$resource" ]] || continue
@@ -36,7 +33,7 @@ for resource in "$bin_path"/swift-*.bundle; do
 done
 python3 scripts/collect-licenses.py "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
 cp LICENSE "$app/Contents/Resources/LICENSE"
-iconutil -c icns extensions/capture/Sources/CaptureMac/Resources/Brand/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
+iconutil -c icns Resources/Brand/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -48,12 +45,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
-<key>CFBundleVersion</key><string>21</string>
+<key>CFBundleVersion</key><string>23</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
-<key>NSAccessibilityUsageDescription</key><string>仅在你唤起采集时读取当前选区与可获得的出处。</string>
-<key>NSScreenCaptureUsageDescription</key><string>保存你明确框选的屏幕区域。</string>
 </dict></plist>
 PLIST
 touch "$app"
@@ -62,7 +57,7 @@ if [[ -n "${SIGNING_IDENTITY:-}" ]]; then
 elif [[ -n "$development_identity" ]]; then
   codesign --force --sign "$development_identity" "$app"
 else
-  echo "Ad-hoc signing: screen-recording grants may reset after code changes. Use DEVELOPMENT_SIGNING_IDENTITY for a stable local build." >&2
+  echo "Ad-hoc signing: use DEVELOPMENT_SIGNING_IDENTITY for a stable local build." >&2
   codesign --force --sign - "$app"
 fi
 codesign --verify --strict "$app"

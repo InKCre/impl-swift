@@ -5,7 +5,7 @@ let package = Package(
     name: "InKCre", platforms: [.macOS(.v15)],
     products: [.executable(name: "InKCre", targets: ["InKCreApp"])],
     dependencies: [
-        .package(path: "Packages/PeerCore"), .package(path: "extensions/capture"),
+        .package(path: "Packages/PeerCore"),
         .package(path: "extensions/local-files"),
     ],
     targets: [
@@ -14,7 +14,6 @@ let package = Package(
             dependencies: [
                 .product(name: "PeerCore", package: "PeerCore"),
                 .product(name: "PeerMacUI", package: "PeerCore"),
-                .product(name: "CaptureMac", package: "capture"),
                 .product(name: "LocalFilesMac", package: "local-files"),
             ]),
         .testTarget(
@@ -25,19 +24,5 @@ let package = Package(
                 .product(name: "PeerCore", package: "PeerCore"),
             ], path: "Tests/LocalFilesTests"),
         .testTarget(name: "HostTests", dependencies: ["InKCreApp"], path: "Tests/HostTests"),
-        .testTarget(
-            name: "CaptureTests",
-            dependencies: [
-                .product(name: "Capture", package: "capture"),
-                .product(name: "PeerCore", package: "PeerCore"),
-            ], path: "Tests/CaptureTests", resources: [.copy("Fixtures")]),
-        .testTarget(
-            name: "CaptureMacTests",
-            dependencies: [
-                .product(name: "CaptureMac", package: "capture"),
-                .product(name: "Capture", package: "capture"),
-                .product(name: "PeerCore", package: "PeerCore"),
-                .product(name: "PeerMacUI", package: "PeerCore"),
-            ], path: "Tests/CaptureMacTests"),
     ]
 )

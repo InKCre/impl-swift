@@ -6,9 +6,6 @@ import sys
 root = pathlib.Path(__file__).resolve().parents[1]
 output = pathlib.Path(sys.argv[1])
 parts = [(root / "THIRD_PARTY_NOTICES.md").read_text(), (root / "LICENSE").read_text()]
-for path in sorted((root / "extensions/capture/Legal").rglob("*")):
-    if path.is_file():
-        parts += [str(path.relative_to(root)), path.read_text()]
 for pin in json.loads((root / "Package.resolved").read_text())["pins"]:
     checkout = root / ".build/checkouts" / pin["identity"]
     files = sorted(p for p in checkout.rglob("*") if p.is_file() and
