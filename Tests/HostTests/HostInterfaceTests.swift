@@ -1,10 +1,8 @@
 import AppKit
-import Capture
 import PeerCore
 import SwiftUI
 import Testing
 
-@testable import CaptureMac
 @testable import InKCreApp
 
 @Suite(.serialized) @MainActor
@@ -18,7 +16,6 @@ struct HostInterfaceTests {
             defaults.removePersistentDomain(forName: domain)
             try? FileManager.default.removeItem(at: directory)
         }
-        defaults.set(false, forKey: "extensions.inkcre/capture.enabled")
         defaults.set(false, forKey: "extensions.inkcre/local-files.enabled")
         let context = PeerHostContext(identity: domain, directory: directory)
         let first = ConnectionTarget(
@@ -67,7 +64,7 @@ struct HostInterfaceTests {
                 .load() == second)
     }
 
-    @Test func nativeSidebarShortcutAndSettingsTabsRemainAvailableWithoutCapture() async throws {
+    @Test func nativeSidebarShortcutAndSettingsTabsRemainAvailable() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             UUID().uuidString)
@@ -77,7 +74,6 @@ struct HostInterfaceTests {
             defaults.removePersistentDomain(forName: domain)
             try? FileManager.default.removeItem(at: directory)
         }
-        defaults.set(false, forKey: "extensions.inkcre/capture.enabled")
         let host = PeerHost(
             context: PeerHostContext(identity: domain, directory: directory), defaults: defaults)
         #expect(host.automaticallyRenewsPeerLease)
@@ -100,16 +96,16 @@ struct HostInterfaceTests {
         let settings = try #require(
             menu.items.first?.submenu?.items.first(where: { $0.keyEquivalent == "," }))
         #expect(settings.keyEquivalentModifierMask == .command)
-        #expect(host.validateUserInterfaceItem(settings))
+        #expect(host.responds(to: try #require(settings.action)))
         let window = PeerSettingsWindow(host: host)
         defer { window.orderOut(nil) }
         #expect(!window.isVisible)
         let tabs = try #require(window.contentViewController as? NSTabViewController)
         #expect(tabs.tabStyle == .toolbar)
-        #expect(tabs.tabViewItems.map(\.label) == ["连接", "扩展", "采集"])
+        #expect(tabs.tabViewItems.map(\.label) == ["连接", "扩展"])
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
-            for pane in [PeerSettingsWindow.Pane.connection, .extensions, .capture] {
+            for pane in [PeerSettingsWindow.Pane.connection, .extensions] {
                 window.select(pane)
                 try await Task.sleep(for: .milliseconds(100))
                 #expect(tabs.selectedTabViewItemIndex == pane.rawValue)
@@ -125,36 +121,13 @@ struct HostInterfaceTests {
                 }
             }
         }
-        let captureModel = try CaptureModel(
-            directory: directory.appendingPathComponent("capture"),
-            context: PeerHostContext(identity: domain, directory: directory),
-            writer: CaptureWriter(database: PeerDatabase()))
-        defer { captureModel.cancelWork() }
-        window.replaceCaptureSettings(
-            with: NSHostingController(rootView: CaptureSettingsView(model: captureModel)))
-        window.select(.capture)
-        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-            window.appearance = NSAppearance(named: appearance)
-            try await Task.sleep(for: .milliseconds(200))
-            let view = try #require(window.contentView?.superview)
-            view.layoutSubtreeIfNeeded()
-            #expect(view.bounds.width >= 600 && view.bounds.height >= 400)
-            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-            view.cacheDisplay(in: view.bounds, to: bitmap)
-            if let path = ProcessInfo.processInfo.environment["INKCRE_LAYOUT_EVIDENCE_DIR"] {
-                try #require(bitmap.representation(using: .png, properties: [:])).write(
-                    to:
-                        URL(fileURLWithPath: path).appendingPathComponent(
-                            "settings-capture-enabled-\(appearance.rawValue).png"))
-            }
-        }
         #expect(!window.isVisible)
         host.setAutomaticPeerLeaseRenewal(false)
         #expect(!host.automaticallyRenewsPeerLease)
         let reopened = PeerHost(context: host.context, defaults: defaults)
         #expect(!reopened.automaticallyRenewsPeerLease)
     }
-    @Test func hostOwnsMainWindowAndSidebarWhenCaptureIsDisabled() async throws {
+    @Test func hostOwnsMainWindowAndSidebar() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             UUID().uuidString)
@@ -164,7 +137,6 @@ struct HostInterfaceTests {
             defaults.removePersistentDomain(forName: domain)
             try? FileManager.default.removeItem(at: directory)
         }
-        defaults.set(false, forKey: "extensions.inkcre/capture.enabled")
         defaults.set(false, forKey: "extensions.inkcre/local-files.enabled")
         let host = PeerHost(
             context: PeerHostContext(identity: domain, directory: directory), defaults: defaults)
@@ -181,7 +153,7 @@ struct HostInterfaceTests {
         #expect(host.columnVisibility == .all)
         for size in [NSSize(width: 760, height: 520), NSSize(width: 1000, height: 720)] {
             window.setContentSize(size)
-            for page in [PeerHost.Page.capture, .files, .peer] {
+            for page in [PeerHost.Page.files, .peer] {
                 host.page = page
                 try await Task.sleep(for: .milliseconds(150))
                 let view = try #require(window.contentView?.superview)

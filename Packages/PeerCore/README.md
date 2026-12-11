@@ -4,7 +4,7 @@
 
 在 SwiftPM 中以路径依赖本仓库的 `Packages/PeerCore`；只需要 SDK 时选择 `.product(name: "PeerCore", package: "PeerCore")`。最小独立消费者见 [`Examples/CoreConsumer`](../../Examples/CoreConsumer/Package.swift)；在仓库根运行 `bash scripts/check-core.sh` 可构建并运行该消费者，验证范围见[开发说明](../../docs/development.md#默认检查)。
 
-调用方创建 `PeerDatabase(applicationVersion:name:labels:)`，通过显式 `ConnectionTarget` 与凭据发起操作，结束时 `await database.shutdown()`。构造本身不联网、不注册 Peer；注册和租约是明确的方法调用。借用数据库的 `CaptureWriter` / `LocalFilesRepository` 不关闭它；第一方 App 将一个实例放入 `PeerHostContext`，在各扩展停止后统一关闭。独立消费者可以创建彼此隔离的实例，不继承 App 的 Bundle 身份、机器名称或进程单例。
+调用方创建 `PeerDatabase(applicationVersion:name:labels:)`，通过显式 `ConnectionTarget` 与凭据发起操作，结束时 `await database.shutdown()`。构造本身不联网、不注册 Peer；注册和租约是明确的方法调用。借用数据库的 `LocalFilesRepository` 不关闭它；第一方 App 将一个实例放入 `PeerHostContext`，在各扩展停止后统一关闭。独立消费者可以创建彼此隔离的实例，不继承 App 的 Bundle 身份、机器名称或进程单例。
 
 持续运行的 Keychain 消费者传递 `DatabaseCredentials.keychain(store)`。`PeerDatabase` 在没有会话时取得一次密码，后续数据库操作与续租直接复用已授权 client，不查询 Keychain。`.password` 和 `password:` 入口同样只提供冷启动凭据；它们不能让旧业务引用覆盖新认证或把运行角色切回旧配置。显式更新认证使用 `database.authorize(target, password:)`，相同密码与数据库配置继续复用 client；`database.invalidate(id)` 或 `shutdown()` 结束会话。独立 Core 消费者应自行持有并关闭数据库实例。
 
@@ -16,6 +16,6 @@
 
 扩展写入与数据访问接口的构造函数要求传入数据库。表单型 [`PeerHostContext.saveEdited`](Sources/PeerMacUI/ConnectionEditing.swift) 属于 `PeerMacUI`。共享职责见 [Core 与 App 边界](https://github.com/InKCre/docs/blob/main/20-product-tdd/core-app-boundary.md)。
 
-应用与运行参与者分别称为 App、Peer。Capture 的持久化接口使用 `CaptureWriting` / `CaptureWriter`，Local Files 的数据访问接口使用 `LocalFilesRepository`；它们直接遵守数据库协议，不是另一应用的远程代理。PostgreSQL 驱动自身的 `PostgresClient` 和 `PeerDatabase.client(for:password:)` 仍使用协议客户端术语。
+应用与运行参与者分别称为 App、Peer。Local Files 的数据访问接口 `LocalFilesRepository` 直接使用数据库协议。PostgreSQL 驱动自身的 `PostgresClient` 和 `PeerDatabase.client(for:password:)` 仍使用协议客户端术语。
 
-数据库操作将租用、结果读取和事务限制在同一可取消作用域。限时和关闭行为见 [PeerDatabase](Sources/PeerCore/PeerDatabase.swift)。在途 Capture 通过[其原提交](../../extensions/capture/README.md)恢复确认。
+数据库操作将租用、结果读取和事务限制在同一可取消作用域。限时和关闭行为见 [PeerDatabase](Sources/PeerCore/PeerDatabase.swift)。

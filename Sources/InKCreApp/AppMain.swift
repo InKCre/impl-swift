@@ -1,5 +1,4 @@
 import AppKit
-import CaptureMac
 import LocalFilesMac
 import PeerCore
 import PeerMacUI
@@ -16,34 +15,23 @@ enum InKCreApplication {
 }
 
 @MainActor
-final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserInterfaceValidations
-{
+final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject {
     let context: PeerHostContext
-    let runtime: BundledExtensionRuntime
-    let capture: CaptureExtension
     let localFiles: LocalFilesExtension
     let filesRuntime: BundledExtensionRuntime
     private static let automaticLeaseKey = "dev.inkcre.automatic-peer-lease-renewal"
     private let defaults: UserDefaults
     enum Page: Hashable {
-        case capture, records, files, peer
+        case files, peer
         var title: String {
             switch self {
-            case .capture: "采集"
-            case .records: "记录"
             case .files: "本地文件"
             case .peer: "Peer 与连接"
             }
         }
     }
     @Published var columnVisibility = NavigationSplitViewVisibility.all
-    @Published var page = Page.capture {
-        didSet {
-            capture.showingCapturePage = page == .capture || page == .records
-            if page == .capture { capture.selectPage(.capture) }
-            if page == .records { capture.selectPage(.queue) }
-        }
-    }
+    @Published var page = Page.files
     private(set) var mainWindow: PeerMainWindow?
     override convenience init() {
         let identity = Bundle.main.bundleIdentifier ?? "dev.inkcre.capture"
@@ -65,24 +53,14 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserI
         self.defaults = defaults
         automaticallyRenewsPeerLease =
             defaults.object(forKey: Self.automaticLeaseKey) as? Bool ?? true
-        capture = CaptureExtension(context: context)
-        runtime = BundledExtensionRuntime(module: capture, defaults: defaults)
         localFiles = LocalFilesExtension(context: context)
         filesRuntime = BundledExtensionRuntime(module: localFiles, defaults: defaults)
         super.init()
-        capture.presentMain = { [weak self] in self?.showMain() }
-        capture.navigate = { [weak self] page in
-            self?.page = page == .capture ? .capture : .records
-        }
         localFiles.present = { [weak self] in
             self?.page = .files
             self?.showMain()
         }
         localFiles.model.editConnection = { [weak self] in self?.editConnection(self?.connection) }
-        capture.showPreferences = { [weak self] in self?.showSettings(.capture) }
-        capture.editConnection = { [weak self] target, completion in
-            self?.editConnection(target, onFinished: completion)
-        }
     }
     private var presence: Task<Void, Never>?
     @Published private(set) var automaticallyRenewsPeerLease: Bool
@@ -101,10 +79,6 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserI
         }
         installHostMenu()
         makeMainWindow()
-        do {
-            try runtime.startIfEnabled()
-            capture.selectPage(page == .records ? .queue : .capture)
-        } catch { show(error) }
         do { try filesRuntime.startIfEnabled() } catch { show(error) }
         showMain()
         if automaticallyRenewsPeerLease {
@@ -155,7 +129,6 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserI
     func makeMainWindow() {
         guard mainWindow == nil else { return }
         mainWindow = PeerMainWindow(host: self)
-        capture.mainWindow = mainWindow
     }
 
     @objc func showMain() {
@@ -243,19 +216,7 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserI
     @objc private func showExtensions(_ sender: Any?) { showSettings(.extensions) }
     @objc private func showConnection(_ sender: Any?) { showSettings(.connection) }
 
-    func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if [
-            #selector(showPreferences(_:)), #selector(showConnection(_:)),
-            #selector(showExtensions(_:)),
-        ].contains(item.action) {
-            return manager?.attachedSheet != nil || capture.canOpenSettings
-        }
-        return true
-    }
-
     private func showSettings(_ pane: PeerSettingsWindow.Pane? = nil) {
-        guard manager?.attachedSheet != nil || capture.canOpenSettings else { return }
-        capture.prepareForSettings()
         if manager == nil { manager = PeerSettingsWindow(host: self) }
         if let pane, manager?.attachedSheet == nil { manager?.select(pane) }
         NSApp.activate(ignoringOtherApps: true)
@@ -267,14 +228,11 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserI
         }
     }
 
-    func changeEnabled(_ enable: Bool, files: Bool = false) {
-        let runtime = files ? filesRuntime : runtime
-        guard !runtime.applying else { return }
+    func changeEnabled(_ enable: Bool) {
+        guard !filesRuntime.applying else { return }
         Task {
             objectWillChange.send()
-            do { try await runtime.setEnabled(enable) } catch { show(error) }
-            capture.selectPage(page == .records ? .queue : .capture)
-            manager?.refreshCaptureSettings(host: self)
+            do { try await filesRuntime.setEnabled(enable) } catch { show(error) }
             updateStatus()
         }
     }
@@ -300,7 +258,7 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserI
     }
 
     func selectConnection(_ id: UUID) async {
-        guard !changingConnection, capture.canOpenSettings else { return }
+        guard !changingConnection else { return }
         changingConnection = true
         defer { changingConnection = false }
         do {
@@ -312,13 +270,12 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserI
     private func connectionDidChange(_ target: ConnectionTarget) async {
         connection = target
         connectionIssue = nil
-        capture.connectionDidChange(target)
         do { try await reloadConnections() } catch { connectionIssue = error.localizedDescription }
         await localFiles.model.connectionDidChange(target)
     }
 
-    func editConnection(_ target: ConnectionTarget?, onFinished: (@MainActor () -> Void)? = nil) {
-        guard !changingConnection, capture.canOpenSettings else { return }
+    func editConnection(_ target: ConnectionTarget?) {
+        guard !changingConnection else { return }
         showSettings(.connection)
         guard let manager, manager.attachedSheet == nil else { return }
         let sheet = NSWindow(
@@ -331,7 +288,7 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserI
         let content = NSHostingView(
             rootView: PeerConnectionEditor(
                 context: context,
-                target: target, saveTitle: onFinished == nil ? "保存" : "保存并返回采集", onCancel: close,
+                target: target, saveTitle: "保存", onCancel: close,
                 onSaved: { [weak self] target in
                     self?.changingConnection = true
                     Task {
@@ -342,12 +299,7 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserI
                 }))
         sheet.contentView = content
         sheet.setContentSize(content.fittingSize)
-        manager.beginSheet(sheet) { [weak manager] _ in
-            if let onFinished {
-                manager?.orderOut(nil)
-                onFinished()
-            }
-        }
+        manager.beginSheet(sheet)
     }
 
     @objc private func showLicenses(_ sender: Any?) {
@@ -370,19 +322,12 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject, NSUserI
         return false
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    private func stop(_ runtime: BundledExtensionRuntime) async throws {
-        await runtime.waitUntilIdle()
-        try await runtime.stop()
-    }
-
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         presence?.cancel()
         Task {
             do {
-                async let captureStopped: Void = stop(runtime)
-                async let filesStopped: Void = stop(filesRuntime)
-                try await captureStopped
-                try await filesStopped
+                await filesRuntime.waitUntilIdle()
+                try await filesRuntime.stop()
                 await presence?.value
                 await context.database.shutdown()
                 sender.reply(toApplicationShouldTerminate: true)

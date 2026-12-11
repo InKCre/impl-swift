@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class PeerMainWindow: NSWindow, NSWindowDelegate {
+final class PeerMainWindow: NSWindow {
     private let host: PeerHost
 
     @objc func toggleSidebar(_ sender: Any?) {
@@ -30,7 +30,6 @@ final class PeerMainWindow: NSWindow, NSWindowDelegate {
         minSize = NSSize(width: 760, height: 520)
         isReleasedWhenClosed = false
         collectionBehavior = [.fullScreenPrimary]
-        delegate = self
         contentViewController = NSHostingController(rootView: PeerMainView(host: host))
         if !setFrameUsingName("InKCreMainWindow") {
             setContentSize(NSSize(width: 1000, height: 720))
@@ -38,6 +37,4 @@ final class PeerMainWindow: NSWindow, NSWindowDelegate {
         }
         setFrameAutosaveName("InKCreMainWindow")
     }
-    func windowDidBecomeKey(_ notification: Notification) { host.capture.mainWindowBecameKey() }
-    func windowShouldClose(_ sender: NSWindow) -> Bool { host.capture.windowShouldClose(sender) }
 }
