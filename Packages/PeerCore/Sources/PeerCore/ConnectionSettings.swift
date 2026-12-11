@@ -86,14 +86,12 @@ public struct PeerHostContext: Sendable {
         self.credentials = credentials ?? CredentialStore(service: "\(identity).connections")
     }
 
-    /// Saving through the Host updates the same session used by every bundled extension.
     public func savePassword(_ password: String, for target: ConnectionTarget) async throws {
         try target.validate()
         try credentials.save(password, for: target.id, allowInteraction: true)
         try await database.authorize(target, password: password)
     }
 
-    /// Explicitly reread Keychain; unchanged authentication keeps its client, failure ends the session.
     public func reauthorize(_ target: ConnectionTarget, allowInteraction: Bool = true) async throws
     {
         try target.validate()

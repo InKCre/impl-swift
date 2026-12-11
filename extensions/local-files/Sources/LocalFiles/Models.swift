@@ -80,7 +80,6 @@ public struct DirectorySource: Sendable, Identifiable {
 }
 
 public struct DirectoryState: Codable, Sendable {
-    // 序列化字段遵循 Local Files 跨端合同。
     // swift-format-ignore: AlwaysUseLowerCamelCase
     public var scanned_at: Date?
     public var issue: String?
@@ -106,7 +105,6 @@ public struct FileIdentity: Codable, Sendable, Equatable {
 public struct FileRevision: Codable, Sendable, Equatable {
     public let sha256: String
     public let extractor: String
-    // 序列化字段遵循 Local Files 跨端合同。
     // swift-format-ignore: AlwaysUseLowerCamelCase
     public let extracted_at: Date
     public let scope: String
@@ -117,7 +115,6 @@ public struct FileMetadata: Codable, Sendable, Equatable {
     public var format: String
     public var identity: FileIdentity?
     public var available: Bool
-    // 序列化字段遵循 Local Files 跨端合同。
     // swift-format-ignore: AlwaysUseLowerCamelCase
     public var observed_at: Date
     public var revision: FileRevision?

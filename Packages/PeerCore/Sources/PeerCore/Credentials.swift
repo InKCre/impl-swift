@@ -4,15 +4,14 @@ import Security
 public struct CredentialStore: Sendable {
     private let service: String
     private let keychain: KeychainReference?
-    private static let accessLock = NSLock()
-    /// An explicit keychain scopes independent consumers and disposable acceptance fixtures.
+    private static let keychainInteractionLock = NSLock()
     public init(service: String, keychain: SecKeychain? = nil) {
         self.service = service
         self.keychain = keychain.map(KeychainReference.init)
     }
 
+    // SAFETY: the security framework reference is immutable here and access is serialized.
     private final class KeychainReference: @unchecked Sendable {
-        // Security.framework keychain references are thread-safe; all accesses also use accessLock.
         let value: SecKeychain
         init(_ value: SecKeychain) { self.value = value }
     }
@@ -72,9 +71,8 @@ public struct CredentialStore: Sendable {
     static func withAccess<Result>(allowInteraction: Bool, _ body: () throws -> Result) throws
         -> Result
     {
-        Self.accessLock.lock()
-        defer { Self.accessLock.unlock() }
-        // File-based Keychain ignores LAContext; serialize and restore its process-wide UI policy.
+        Self.keychainInteractionLock.lock()
+        defer { Self.keychainInteractionLock.unlock() }
         var previous: DarwinBoolean = false
         guard SecKeychainGetUserInteractionAllowed(&previous) == errSecSuccess,
             SecKeychainSetUserInteractionAllowed(allowInteraction) == errSecSuccess
@@ -84,12 +82,10 @@ public struct CredentialStore: Sendable {
     }
 }
 
-/// A bootstrap credential source. PeerDatabase resolves it only when no session exists.
 public enum DatabaseCredentials: Sendable {
     case password(String)
     case keychain(CredentialStore)
 
-    /// One-off access for consumers that do not own a reusable database authentication session.
     public func read(for connection: UUID) throws -> String {
         switch self {
         case .password(let password): return password

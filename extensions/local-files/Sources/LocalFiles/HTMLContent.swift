@@ -14,7 +14,6 @@ func extractHTML(_ source: String) throws -> String {
         "script,style,noscript,template,form,iframe,object,embed,input:not([type=checkbox]),textarea,select,button,[contenteditable]:not([contenteditable=false])"
     ).remove()
     guard let body = document.body() else { throw PeerError.invalid("HTML 缺少正文。") }
-    // A local path is not a web base URL. Relative targets stay unresolved.
     var content = ""
     let comments = try document.select(
         ".crawler-post,[data-testid=issue-body],.react-issue-comment")
@@ -59,7 +58,6 @@ func extractHTML(_ source: String) throws -> String {
             do {
                 content = try Readability(html: document.outerHtml()).parse().content
             } catch ReadabilityError.contentTooShort {
-                // Short notes remain valid; article length is not a content requirement.
             } catch ReadabilityError.noContent {}
             if content.isEmpty { content = try body.html() }
             if let title = try document.select("h1").first() {

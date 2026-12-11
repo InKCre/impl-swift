@@ -134,7 +134,6 @@ public final class LocalFilesModel: ObservableObject {
         sources = []
         records = []
         issue = nil
-        // Cancel old reads before refreshing the new selection.
         refreshTask?.cancel()
         await refreshTask?.value
         await refresh()
@@ -364,7 +363,6 @@ public final class LocalFilesModel: ObservableObject {
                             statuses[id] = "\(message)；任务终态待信息库核对"
                         }
                     }
-                    // Reconnection reconciles current files, without an outbox.
                     monitor.dirty = true
                     break
                 }

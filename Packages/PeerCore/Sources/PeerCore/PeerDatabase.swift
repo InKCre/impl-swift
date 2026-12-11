@@ -29,23 +29,19 @@ public actor PeerDatabase {
         try client(for: target, credentials: .password(password))
     }
 
-    /// Bootstrap credentials are ignored once a session exists; only authorize changes its password.
-    public func client(for target: ConnectionTarget, credentials: DatabaseCredentials) throws
-        -> PostgresClient
-    {
+    public func client(
+        for target: ConnectionTarget, credentials bootstrapCredentials: DatabaseCredentials
+    ) throws -> PostgresClient {
         try target.validate()
-        // An established session owns authentication. Old repositories may still carry old
-        // bootstrap credentials; ordinary work must never turn those into an authentication update.
         if let pool = pools[target.id] {
             guard pool.target.hasSameDestination(as: target) else {
                 throw PeerError.invalid("已授权连接不能改投另一个信息库，请创建新连接。")
             }
             return pool.client
         }
-        return try authorize(target, password: credentials.read(for: target.id))
+        return try authorize(target, password: bootstrapCredentials.read(for: target.id))
     }
 
-    /// Explicitly replace session authentication. Reusing the same password preserves the client.
     @discardableResult
     public func authorize(_ target: ConnectionTarget, password: String) throws -> PostgresClient {
         try target.validate()
@@ -71,9 +67,9 @@ public actor PeerDatabase {
         configuration.options.minimumConnections = 0
         configuration.options.maximumConnections = 2
         configuration.options.connectTimeout = .seconds(10)
-        // Bound server work too when a disconnected client cannot deliver cancellation.
+        let serverStatementTimeoutMilliseconds = 30_000
         configuration.options.additionalStartupParameters = [
-            ("options", "-c statement_timeout=30000")
+            ("options", "-c statement_timeout=\(serverStatementTimeoutMilliseconds)")
         ]
         let client = PostgresClient(configuration: configuration, backgroundLogger: Self.logger)
         let task = Task { await client.run() }
@@ -85,7 +81,6 @@ public actor PeerDatabase {
         return client
     }
 
-    /// End this owner's authorization. The next operation must obtain credentials again.
     public func invalidate(_ connection: UUID) {
         pools.removeValue(forKey: connection)?.task.cancel()
     }
@@ -133,7 +128,6 @@ public actor PeerDatabase {
         if pools[target.id]?.client === client { pools[target.id]?.registered = true }
     }
 
-    /// Keep row consumption and transactions inside this scope so cancellation closes their lease.
     public nonisolated func withConnection<Result: Sendable>(
         for target: ConnectionTarget, password: String,
         _ operation: @escaping @Sendable (PostgresConnection) async throws -> Result
@@ -163,7 +157,6 @@ public actor PeerDatabase {
                             throw error
                         }
                     } onCancel: {
-                        // Closing the socket also interrupts queries whose driver future ignores cancellation.
                         connection.close().whenFailure { _ in }
                     }
                 }

@@ -1,65 +1,15 @@
-# 开发、验收与打包 InKCre for Mac
+# 开发、验收与打包
 
-从仓库根目录运行以下命令。应用和 [PeerCore](../Packages/PeerCore/README.md) 的最低运行版本由各自的 SwiftPM manifest 声明。
+维护流程遵循[组织验证政策](https://github.com/InKCre/.github/blob/main/TESTING.md)。变更共享库时，用独立 Swift 进程验证实际消费。影响原生业务入口时覆盖宿主和目标扩展的使用路径。
 
-## 工具链
+## 真实 PostgreSQL
 
-使用 Xcode 26.2 和 Swift 6.2。运行 `xcodebuild -version` 和 `swift --version` 核对当前工具链。若装有多个 Xcode，通过 `DEVELOPER_DIR` 为本次命令选择实际的 Xcode 开发者目录。CI 使用的 Xcode 和检查命令见 [ci.yml](../.github/workflows/ci.yml)，本机安装目录可能与 runner 不同。
-
-[Package.swift](../Package.swift) 组合 App、Core 和 first-party 扩展，[Package.resolved](../Package.resolved) 锁定此应用的依赖修订。
-
-## 默认检查
-
-```sh
-bash scripts/check.sh
-bash scripts/check-core.sh
-```
-
-- [`check.sh`](../scripts/check.sh) 检查脚本语法、打包许可收集器及 Swift 格式，并按锁文件执行根 Swift Package 的测试。
-- [`check-core.sh`](../scripts/check-core.sh) 用同一锁文件构建并运行独立 [CoreConsumer](../Examples/CoreConsumer/Package.swift)。它验证消费者能只链接 PeerCore 并完成无连接生命周期。
-- 默认检查中的真实 PostgreSQL 用例按下文的变量启用。未设置时，测试报告应显示这些用例为跳过。项目的证据要求见[组织测试政策](https://github.com/InKCre/.github/blob/main/TESTING.md)。
-
-### 真实 PostgreSQL
-
-为每次验收准备仅供测试的 PostgreSQL 实例或数据库，用 impl-py 的 `db init --profile development` 初始化后，再将运行角色的连接信息传给 Swift 测试。部署顺序见[数据库运行合同](https://github.com/InKCre/docs/blob/main/20-product-tdd/peer-database-runtime-contract.md)。测试会写入共享图、Peer、扩展参与和 Job 等状态，请仅指定可弃置数据库。两组用例按当前实现均连接 `127.0.0.1`，运行角色为 `inkcre_core`。
-
-| 验收对象 | 同时提供的变量 | 证据入口 |
-| --- | --- | --- |
-| 本地文件 | `INKCRE_FILES_TEST_DATABASE`、`INKCRE_FILES_TEST_PASSWORD`、`INKCRE_FILES_TEST_PORT`（省略时为 `55483`） | [收入与对账](../Tests/LocalFilesTests/LocalFilesTests.swift)、[隐藏窗口流程与 FSEvents](../Tests/LocalFilesTests/LocalFilesInterfaceTests.swift) |
-
-设置所需变量后运行 `bash scripts/check.sh`，从结果确认目标用例实际执行。需要检查布局时，可设置 `INKCRE_LAYOUT_EVIDENCE_DIR` 保存测试渲染的窗口图片。隐藏 AppKit 窗口用于检查布局。
-
-验收已签名 App 的正常取密路径时，由该 App 的连接表单保存测试密码，再观察后台连接。外部预置的条目无法证明该 App 的 Keychain 访问授权。已建立会话遇到 Keychain 锁定、删项或外部换密时的实际行为见 [PeerCore](../Packages/PeerCore/README.md) 和[应用连接说明](mac-app.md#连接信息库)。
+使用当次任务独占、可弃置的开发数据库。先按[数据库运行纪律](https://github.com/InKCre/docs/blob/main/20-product-tdd/peer-database-runtime-contract.md)确认协议及运行角色。配置应和日常数据隔离，由测试入口读取。验收记录明确目标用例实际执行。
 
 ## 开发签名
 
-`bash scripts/build-app.sh` 生成 arm64 和 x86_64 的 `dist/InKCre.app` 与 `dist/InKCre-<应用版本>-universal.dmg`。开发 bundle ID 默认由[打包脚本](../scripts/build-app.sh)指定。未提供开发身份时，脚本使用 ad-hoc 签名，代码变化后先前的隐私授权可能失效。
-
-反复验证 Keychain 时，先选定稳定的本机放置路径，并使用明确提供的 Apple Development 身份。可设置 `DEVELOPMENT_SIGNING_IDENTITY`，或在仓库根的忽略文件 `.local-development-signing-identity` 保存一行证书名称或 SHA-1。脚本从文本读取身份，环境变量优先于当前 checkout 的本机文件，linked worktree 不会自动取得该文件。固定路径和 bundle ID 仍需配合稳定的代码签名身份。见[Apple 代码签名要求](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)。
-
-## 本地数据
-
-[AppMain](../Sources/InKCreApp/AppMain.swift) 用应用 bundle ID 选择 `~/Library/Application Support/<bundle ID>/`。开发包默认是 `dev.inkcre.capture`。本地状态分布在以下位置。
-
-- [`connection.json`](../Packages/PeerCore/Sources/PeerCore/ConnectionSettings.swift) 保存命名连接和当前选择，连接密码保存在 macOS Keychain。
-- [`extensions/inkcre-local-files/directories.json`](../extensions/local-files/Sources/LocalFilesMac/LocalFilesModel.swift) 保存授权书签和目录的原连接绑定。文件原件仍在原目录。
-
-升级保留本机连接与目录配置。
+反复验证系统权限时固定签名身份与安装位置。使用测试应用及合成材料核对原生目录授权、焦点和 Keychain 读写。Keychain 访问验证由实际候选应用写入测试凭据后回读。静态检查或预置凭据只能证明各自覆盖的边界。
 
 ## 发布打包
 
-组织的发布步骤见[发布说明](https://github.com/InKCre/.github/blob/main/RELEASING.md)。提供经确认的稳定 `BUNDLE_ID` 和 `SIGNING_IDENTITY`。需要对 DMG 公证并附加票据时，再提供已配置的 `NOTARY_PROFILE`。脚本要求发布 bundle ID 位于 `dev.*` 之外，发布后保持 bundle ID 与签名团队稳定，以延续权限与 Keychain 身份。
-
-```sh
-BUNDLE_ID=你的稳定BundleID SIGNING_IDENTITY='Developer ID Application: …' \
-  NOTARY_PROFILE=你的Profile bash scripts/build-app.sh
-```
-
-应用版本与 build 编号由[打包脚本](../scripts/build-app.sh)写入 `Info.plist`。交付时从候选包读取 `CFBundleShortVersionString` 和 `CFBundleVersion`，用“应用版本（build 编号）”表述。首版前的开发构建通常只递增 build，如需变更应用版本只变更 patch。
-
-```sh
-plutil -extract CFBundleShortVersionString raw dist/InKCre.app/Contents/Info.plist
-plutil -extract CFBundleVersion raw dist/InKCre.app/Contents/Info.plist
-```
-
-打包脚本嵌入[品牌资源](../Resources/Brand/README.md)和[完整依赖许可](../THIRD_PARTY_NOTICES.md)，并验证 App 签名。Universal 构建与签名验证提供打包证据，Intel 实机运行、公证安装及实际系统授权需在对应环境核验。
+发布后保留稳定的包身份和签名团队，使用户既有权限继续有效。保留[第三方许可和出处](../THIRD_PARTY_NOTICES.md)。从实际候选读取版本、签名和所含平台。公证、安装与各架构实机运行按各自观察记录。[组织发布纪律](https://github.com/InKCre/.github/blob/main/RELEASING.md)

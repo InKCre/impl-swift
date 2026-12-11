@@ -110,7 +110,6 @@ public struct BinaryStorageTarget: Sendable {
             })
     }
 
-    /// Sends external objects before the graph transaction. PostgreSQL blobs remain transactional.
     public func stage(_ blobs: [Int: Data]) async throws -> StagedBinaryBlobs {
         var staged = StagedBinaryBlobs()
         do {
@@ -149,11 +148,9 @@ public struct StagedBinaryBlobs: Sendable {
     fileprivate(set) var postgresIDs: [Int: Int32] = [:]
     fileprivate(set) var remote: [Int: RemoteObject] = [:]
 
-    /// Clean up objects when this attempt's graph is known to have remained uncommitted.
     public func discardExternalObjects() async {
         let objects = remote.values
         guard !objects.isEmpty else { return }
-        // Compensation can be needed after the upload task was cancelled.
         await Task.detached {
             await withTaskGroup(of: Void.self) { group in
                 for object in objects {

@@ -11,7 +11,6 @@ public struct GraphBlock: Sendable, Encodable {
         self.content = content
     }
 }
-// 数据库图协议直接使用 from_／to_ 字段。
 // swift-format-ignore: AlwaysUseLowerCamelCase
 public struct GraphRelation: Sendable, Encodable {
     public let from_: Int
@@ -34,7 +33,6 @@ public struct BlockIDReservation: Codable, Sendable, Equatable {
     }
 }
 
-/// Uses the caller's transaction; storage pointers and byte mechanics belong to the Host.
 public enum InfoBase {
     public static func createBlock(
         resolver: String, content: String, on connection: PostgresConnection
@@ -85,11 +83,9 @@ public enum InfoBase {
         throw PeerError.connection("信息库未返回 Block 标识的分配代际。")
     }
 
-    /// Looks up an atomic write by exclusive IDs in the same sequence generation.
     public static func committedBlockDate(
         for reservation: BlockIDReservation, on connection: PostgresConnection
     ) async throws -> Date? {
-        // TRUNCATE ... RESTART IDENTITY locks blocks exclusively and gives its sequence a new filenode.
         let rows = try await connection.query(
             """
             SELECT pg_relation_filenode(pg_get_serial_sequence('inkcre.blocks','id')::regclass)::bigint,
