@@ -41,7 +41,6 @@ public final class BundledExtensionRuntime {
         if applying { await withCheckedContinuation { idleWaiters.append($0) } }
     }
 
-    /// Process shutdown changes runtime facts, not durable enabled intent.
     public func stop() async throws {
         defer { running = false }
         try await module.stop()

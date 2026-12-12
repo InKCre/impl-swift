@@ -2,7 +2,6 @@ import Foundation
 import PostgresNIO
 
 extension PeerDatabase {
-    /// First joining may create a selection; subsequent reconnects never recreate removed participation.
     public func join(
         _ target: ConnectionTarget, password: String,
         extension descriptor: NativeExtensionDescriptor
@@ -59,7 +58,6 @@ extension PeerDatabase {
         throw PeerError.needsAction("此 Peer 的扩展参与已移除；不会在重连时自动重建。")
     }
 
-    /// Explicitly select the version shipped in this app for one info-base.
     public func useBundledVersion(
         _ descriptor: NativeExtensionDescriptor, target: ConnectionTarget, password: String
     ) async throws {
@@ -85,7 +83,6 @@ extension PeerDatabase {
         _ descriptor: NativeExtensionDescriptor, peerID: UUID, replaceExisting: Bool,
         on connection: PostgresConnection
     ) async throws {
-        // Peer deletion takes the Peer lock before removing its entries from Extension rows.
         let peer = try await connection.query(
             "SELECT id FROM inkcre.peers WHERE id=\(peerID) FOR KEY SHARE", logger: Self.logger)
         for try await _ in peer {}

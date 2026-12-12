@@ -94,7 +94,6 @@ extension LocalFilesRepository {
                         resolver: observation.content == nil ? nil : LocalFilesContract.resolver,
                         on: connection)
                 } else {
-                    // The Source lock also protects a retry after a successful commit with a lost reply.
                     let existing = try await connection.query(
                         "SELECT b.id FROM inkcre.relations r JOIN inkcre.blocks b ON b.id=r.to_ WHERE r.from_=\(anchor) AND r.content='manages' AND b.resolver IN (\(LocalFilesContract.resolver),\(LocalFilesContract.legacyResolver)) AND b.content::jsonb->>'location'=\(metadata.location)",
                         logger: PeerDatabase.logger)

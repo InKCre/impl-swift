@@ -36,7 +36,6 @@ public enum SourceJobs {
         return ids
     }
 
-    /// Eligibility is checked under the Source lock by the capability before claiming.
     public static func claim(_ id: Int, source: Int, on connection: PostgresConnection) async throws
         -> SourceJob?
     {

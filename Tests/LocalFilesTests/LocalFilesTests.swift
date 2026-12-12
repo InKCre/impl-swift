@@ -167,7 +167,6 @@ func nativeSourceUpdatesCurrentGraphAndPreservesFailedAndDeletedBodies() async t
     let note = try #require(original.first { $0.name == "note.md" })
     let pool = try await database.client(
         for: target, password: try #require(env["INKCRE_FILES_TEST_PASSWORD"]))
-    // Reconstruct a previously released v1 graph, then re-extract unchanged bytes.
     var legacy = note.metadata
     let revision = try #require(legacy.revision)
     legacy.revision = FileRevision(
