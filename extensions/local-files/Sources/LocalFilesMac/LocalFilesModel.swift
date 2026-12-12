@@ -35,6 +35,7 @@ public final class LocalFilesModel: ObservableObject {
     private let context: PeerHostContext
     private var bindings: [DirectoryBinding] = []
     private var monitors: [String: Monitor] = [:]
+    var startWatcher = DirectoryWatcher.init(path:changed:)
     private var prepared: Set<UUID> = []
     private var timer: Task<Void, Never>?
     private var recordsTask: Task<Void, Never>?
@@ -50,7 +51,8 @@ public final class LocalFilesModel: ObservableObject {
         let scoped: Bool
         var watcher: DirectoryWatcher?
         var task: Task<Void, Never>?
-        var dirty = false
+        var needsReconciliation = true
+        var watchIssue: String?
         init(source: DirectorySource, target: ConnectionTarget, root: URL, scoped: Bool) {
             self.source = source
             self.target = target
@@ -74,7 +76,13 @@ public final class LocalFilesModel: ObservableObject {
     public func status(_ source: DirectorySource) -> String {
         if !source.config.enabled { return "已暂停" }
         guard running else { return "扩展已停用" }
-        if let target, let status = statuses[key(source.id, target)] { return status }
+        if let target {
+            let id = key(source.id, target)
+            if !scanning.contains(id), let issue = monitors[id]?.watchIssue {
+                return "\(issue) \(statuses[id] ?? "仍可手动扫描。")"
+            }
+            if let status = statuses[id] { return status }
+        }
         return source.state.issue
             ?? (source.state.errors > 0 ? "\(source.state.errors) 个文件需要处理" : "正在监视")
     }
@@ -161,7 +169,7 @@ public final class LocalFilesModel: ObservableObject {
         do {
             saved = try await context.connections.loadAll()
             let current = saved.current
-            if current != target {
+            if let target, current?.hasSameDatabaseConnection(as: target) != true {
                 recordsTask?.cancel()
                 selectedSource = nil
                 selectedFile = nil
@@ -229,9 +237,25 @@ public final class LocalFilesModel: ObservableObject {
                         continue
                     }
                 }
-                if let monitor = monitors[binding.id], monitor.task == nil {
-                    let jobs = try await repository.pendingScans(source)
-                    if !jobs.isEmpty || monitor.dirty { schedule(binding.id) }
+                guard let monitor = monitors[binding.id] else { continue }
+                if monitor.watcher == nil {
+                    do {
+                        monitor.watcher = try startWatcher(monitor.root.path) { [weak self] in
+                            self?.schedule(binding.id, filesChanged: true)
+                        }
+                        monitor.watchIssue = nil
+                        // The first snapshot after attaching covers any gap in event delivery.
+                        monitor.needsReconciliation = true
+                    } catch {
+                        monitor.watchIssue = error.localizedDescription
+                    }
+                }
+                if monitor.task == nil {
+                    if monitor.needsReconciliation {
+                        schedule(binding.id)
+                    } else if !(try await repository.pendingScans(source)).isEmpty {
+                        schedule(binding.id)
+                    }
                 }
             }
             for source in found
@@ -270,11 +294,7 @@ public final class LocalFilesModel: ObservableObject {
                     relativeTo: nil)
                 try saveBindings()
             }
-            monitor.watcher = try DirectoryWatcher(path: root.path) { [weak self] in
-                self?.schedule(binding.id)
-            }
             monitors[binding.id] = monitor
-            schedule(binding.id)
         } catch {
             if scoped { root.stopAccessingSecurityScopedResource() }
             throw error
@@ -290,25 +310,23 @@ public final class LocalFilesModel: ObservableObject {
         scanning.remove(id)
     }
 
-    private func schedule(_ id: String) {
+    private func schedule(_ id: String, filesChanged: Bool = false) {
         guard running, let monitor = monitors[id] else { return }
-        monitor.dirty = true
+        if filesChanged { monitor.needsReconciliation = true }
         guard monitor.task == nil else { return }
+        scanning.insert(id)
         monitor.task = Task { [weak self, weak monitor] in
             guard let self, let monitor else { return }
             defer {
                 monitor.task = nil
                 scanning.remove(id)
             }
-            while monitor.dirty, running, !Task.isCancelled {
-                monitor.dirty = false
-                scanning.insert(id)
-                statuses[id] = "正在扫描…"
+            while running, !Task.isCancelled {
                 var job: SourceJob?
+                var reconciling = false
                 let repository: LocalFilesRepository
                 do { repository = try await self.repository(monitor.target) } catch {
                     statuses[id] = error.localizedDescription
-                    monitor.dirty = true
                     break
                 }
                 do {
@@ -321,25 +339,29 @@ public final class LocalFilesModel: ObservableObject {
                             break
                         }
                     }
+                    guard job != nil || monitor.needsReconciliation else { break }
+                    reconciling = monitor.needsReconciliation
+                    monitor.needsReconciliation = false
+                    statuses[id] = "正在扫描…"
                     let state = try await DirectoryScanner.scan(
                         source: monitor.source, repository: repository, job: job
                     ) { [weak self] progress in
                         await self?.report(progress, id: id)
                     }
+                    reconciling = false
                     if let job {
                         try await repository.close(
                             job, status: state.errors == 0 ? "finished" : "failed", state: state)
                     }
-                    statuses[id] = state.errors == 0 ? "正在监视" : "\(state.errors) 个文件需要处理"
+                    statuses[id] = state.errors == 0 ? nil : "\(state.errors) 个文件需要处理"
                     let updated = try await repository.sources()
                     if target?.peerID == monitor.source.config.peer, running, !Task.isCancelled {
                         sources = updated
                         loadRecords()
                     }
-                    if !(try await repository.pendingScans(monitor.source)).isEmpty {
-                        monitor.dirty = true
-                    }
                 } catch {
+                    // A failed Job alone must not enqueue a second, untracked scan.
+                    if reconciling { monitor.needsReconciliation = true }
                     let message =
                         PeerDatabase.isCancellation(error)
                         ? "扫描已停止" : PeerDatabase.failure(error).localizedDescription
@@ -363,7 +385,6 @@ public final class LocalFilesModel: ObservableObject {
                             statuses[id] = "\(message)；任务终态待信息库核对"
                         }
                     }
-                    monitor.dirty = true
                     break
                 }
             }

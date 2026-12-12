@@ -55,6 +55,8 @@ struct ConnectionSettingsView: View {
                     Button("添加连接…") { host.editConnection(nil) }
                     if let target = host.connection {
                         Button("编辑连接…") { host.editConnection(target) }
+                        Button("重新认证") { Task { await host.reauthorizeConnection() } }
+                            .help("重新读取钥匙串中的密码。若读取失败，当前授权会失效。")
                     }
                 }
             }.disabled(host.changingConnection)

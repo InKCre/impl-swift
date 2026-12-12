@@ -4,6 +4,7 @@ import SwiftUI
 public struct PeerConnectionEditor: View {
     private let context: PeerHostContext
     private let onSaved: @MainActor (ConnectionTarget) -> Void
+    private let onDetailsSaved: @MainActor (ConnectionTarget) -> Void
     private let onCancel: @MainActor () -> Void
     private let target: ConnectionTarget?
     private let saveTitle: String
@@ -24,6 +25,7 @@ public struct PeerConnectionEditor: View {
         context: PeerHostContext, target: ConnectionTarget?,
         saveTitle: String = "保存",
         onCancel: @escaping @MainActor () -> Void = {},
+        onDetailsSaved: (@MainActor (ConnectionTarget) -> Void)? = nil,
         onSaved: @escaping @MainActor (ConnectionTarget) -> Void
     ) {
         self.context = context
@@ -31,6 +33,7 @@ public struct PeerConnectionEditor: View {
         self.saveTitle = saveTitle
         self.onCancel = onCancel
         self.onSaved = onSaved
+        self.onDetailsSaved = onDetailsSaved ?? onSaved
         _name = State(initialValue: target?.name ?? "")
         _server = State(initialValue: target?.host ?? "")
         _port = State(initialValue: String(target?.port ?? 5432))
@@ -56,7 +59,7 @@ public struct PeerConnectionEditor: View {
                 TextField("Web 地址（可选）", text: $web)
                 SecureField("数据库密码", text: $secret)
             }.textFieldStyle(.roundedBorder).disabled(saving)
-            Text("凭据保存在本机 Keychain。已有连接留空可沿用原凭据；更换库或运行角色会建立新连接，已有待办保留原目标。")
+            Text("密码保存在本机钥匙串。只改名称或 Web 地址时请留空。更换主机、端口或数据库需输入密码，已有待办保留原目标。")
                 .font(.caption).foregroundStyle(.secondary)
             if let issue { Text(issue).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
@@ -75,7 +78,12 @@ public struct PeerConnectionEditor: View {
                                 host: server, port: port, database: database, username: username,
                                 tls: tls,
                                 web: web, password: secret, name: name, previous: target)
-                            onSaved(saved)
+                            if secret.isEmpty, target?.hasSameDatabaseConnection(as: saved) == true
+                            {
+                                onDetailsSaved(saved)
+                            } else {
+                                onSaved(saved)
+                            }
                             secret = ""
                             dismiss()
                         } catch { issue = error.localizedDescription }
