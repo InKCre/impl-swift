@@ -20,6 +20,10 @@ extension PeerHostContext {
             name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? host : name.trimmingCharacters(in: .whitespacesAndNewlines))
         try target.validate()
+        if password.isEmpty, previous?.hasSameDatabaseConnection(as: target) == true {
+            try await connections.updateDetails(target)
+            return target
+        }
         if !password.isEmpty {
             try await savePassword(password, for: target)
         } else {
