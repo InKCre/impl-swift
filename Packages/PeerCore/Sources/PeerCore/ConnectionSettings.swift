@@ -59,6 +59,20 @@ public actor ConnectionSettings {
         try persist(saved)
     }
 
+    public func updateDetails(_ target: ConnectionTarget) throws {
+        try target.validate()
+        var saved = try loadAll()
+        guard
+            let index = saved.connections.firstIndex(where: {
+                $0.hasSameDatabaseConnection(as: target)
+            })
+        else {
+            throw PeerError.needsAction("连接已更改，请重新打开连接设置。")
+        }
+        saved.connections[index] = target
+        try persist(saved)
+    }
+
     private func persist(_ saved: SavedConnections) throws {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true,

@@ -2,7 +2,6 @@ import AppKit
 import Foundation
 import LocalFiles
 import PeerCore
-import Security
 import SwiftUI
 import Testing
 import WebKit
@@ -23,17 +22,10 @@ struct LocalFilesInterfaceTests {
             host: "127.0.0.1", port: Int(env["INKCRE_FILES_TEST_PORT"] ?? "55483")!,
             database: try #require(env["INKCRE_FILES_TEST_DATABASE"]), username: "inkcre_core",
             tls: .disable)
-        try context.credentials.save(
-            try #require(env["INKCRE_FILES_TEST_PASSWORD"]), for: target.id)
+        let pool = try await context.database.authorize(
+            target, password: try #require(env["INKCRE_FILES_TEST_PASSWORD"]))
         try await context.connections.save(target)
-        defer {
-            SecItemDelete(
-                [
-                    kSecClass as String: kSecClassGenericPassword,
-                    kSecAttrService as String: "\(context.identity).connections",
-                ] as CFDictionary)
-            try? FileManager.default.removeItem(at: root)
-        }
+        defer { try? FileManager.default.removeItem(at: root) }
         let folder = root.appendingPathComponent("documents")
         try fileFixtures(folder)
         let model = LocalFilesModel(context: context)
@@ -72,9 +64,6 @@ struct LocalFilesInterfaceTests {
                 as? String == "标题"
         }
         #expect(!window.isVisible)
-        let database = context.database
-        let pool = try await database.client(
-            for: target, password: try #require(env["INKCRE_FILES_TEST_PASSWORD"]))
         let catalogVersion = try await pool.query(
             "SELECT xmin::text FROM inkcre.sources_types WHERE id=\(LocalFilesContract.sourceType)"
         )
@@ -156,6 +145,87 @@ struct LocalFilesInterfaceTests {
         #expect(try await repository.records(source: restoredSource).count == 6)
         #expect(!window.isVisible)
         await model.stop()
+        await context.database.shutdown()
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["INKCRE_FILES_TEST_DATABASE"] != nil))
+    func scanRequestsStayIndependent() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("documents")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for index in 0..<20 {
+            try Data("test".utf8).write(to: folder.appendingPathComponent("\(index).txt"))
+        }
+        let context = PeerHostContext(identity: "dev.inkcre.scan-test.\(UUID())", directory: root)
+        let target = ConnectionTarget(
+            host: "127.0.0.1", port: Int(env["INKCRE_FILES_TEST_PORT"] ?? "55483")!,
+            database: try #require(env["INKCRE_FILES_TEST_DATABASE"]), username: "inkcre_core",
+            tls: .disable)
+        let password = try #require(env["INKCRE_FILES_TEST_PASSWORD"])
+        let pool = try await context.database.authorize(target, password: password)
+        let repository = LocalFilesRepository(
+            target: target, password: password, database: context.database)
+        try await context.connections.save(target)
+        let model = LocalFilesModel(context: context)
+        model.startWatcher = { _, _ in throw PeerError.needsAction("监听注册失败。") }
+        try model.start()
+        defer { Task { await model.stop() } }
+        await model.refresh()
+        await model.addDirectory(folder, target: target)
+        let source = try #require(model.source)
+        try await until { model.records.count == 20 && !model.isScanning(source) }
+        #expect(model.status(source).contains("监听注册失败"))
+        let file = folder.appendingPathComponent("manual.txt")
+        try Data("manual".utf8).write(to: file)
+        let job = try await repository.submitScan(source)
+        await model.refresh()
+        try await until { !model.isScanning(source) && model.records.count == 21 }
+        let result = try await pool.query("SELECT status::text FROM inkcre.jobs WHERE id=\(job)")
+        #expect(try await result.decode(String.self).first { @Sendable _ in true } == "finished")
+        #expect(model.status(source).contains("监听注册失败"))
+
+        func cancelScan(onClaim: () throws -> Void = {}) async throws {
+            let id = try await repository.submitScan(source)
+            await model.refresh()
+            while model.isScanning(source) {
+                let rows = try await pool.query(
+                    "UPDATE inkcre.jobs SET abort_requested=true WHERE id=\(id) AND status='running' RETURNING id"
+                )
+                if try await rows.decode(Int.self).first(where: { @Sendable _ in true }) == id {
+                    try onClaim()
+                    break
+                }
+                await Task.yield()
+            }
+            try await until { !model.isScanning(source) }
+            let rows = try await pool.query("SELECT status::text FROM inkcre.jobs WHERE id=\(id)")
+            #expect(try await rows.decode(String.self).first { @Sendable _ in true } == "aborted")
+        }
+
+        try await cancelScan()
+        try Data("unobserved".utf8).write(to: folder.appendingPathComponent("offline.txt"))
+        await model.refresh()
+        #expect(!model.isScanning(source))
+        #expect(try await repository.records(source: source).count == 21)
+
+        var notify: (() -> Void)?
+        model.startWatcher = { path, changed in
+            notify = changed
+            return try DirectoryWatcher(path: path, changed: changed)
+        }
+        await model.refresh()
+        try await until { !model.isScanning(source) && model.records.count == 22 }
+        #expect(model.status(source) == "正在监视")
+        try await cancelScan {
+            try Data("during scan".utf8).write(to: folder.appendingPathComponent("changed.txt"))
+            notify?()
+        }
+        await model.refresh()
+        try await until { !model.isScanning(source) && model.records.count == 23 }
+        await model.stop()
+        await context.database.shutdown()
     }
 
     private func until(_ condition: @escaping @MainActor () async -> Bool) async throws {

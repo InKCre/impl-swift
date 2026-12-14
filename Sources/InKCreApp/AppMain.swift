@@ -274,6 +274,24 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject {
         await localFiles.model.connectionDidChange(target)
     }
 
+    func reauthorizeConnection() async {
+        guard !changingConnection, let connection else { return }
+        changingConnection = true
+        defer { changingConnection = false }
+        do {
+            try await context.reauthorize(connection)
+            connectionIssue = nil
+            await localFiles.model.refresh()
+        } catch { connectionIssue = error.localizedDescription }
+    }
+
+    func updateConnectionDetails(_ target: ConnectionTarget) {
+        if let index = savedConnections.firstIndex(where: { $0.id == target.id }) {
+            savedConnections[index] = target
+        }
+        if connection?.id == target.id { connection = target }
+    }
+
     func editConnection(_ target: ConnectionTarget?) {
         guard !changingConnection else { return }
         showSettings(.connection)
@@ -289,6 +307,10 @@ final class PeerHost: NSObject, NSApplicationDelegate, ObservableObject {
             rootView: PeerConnectionEditor(
                 context: context,
                 target: target, saveTitle: "保存", onCancel: close,
+                onDetailsSaved: { [weak self] target in
+                    self?.updateConnectionDetails(target)
+                    close()
+                },
                 onSaved: { [weak self] target in
                     self?.changingConnection = true
                     Task {

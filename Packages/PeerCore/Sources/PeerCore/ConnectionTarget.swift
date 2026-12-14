@@ -33,6 +33,11 @@ public struct ConnectionTarget: Codable, Sendable, Equatable, Identifiable {
             && database == other.database
     }
 
+    public func hasSameDatabaseConnection(as other: Self) -> Bool {
+        id == other.id && hasSameDestination(as: other)
+            && username == other.username && tls == other.tls
+    }
+
     public func validate() throws {
         guard !host.isEmpty, !host.contains(where: { $0.isWhitespace }), !host.contains("/"),
             (1...65535).contains(port), !database.isEmpty, !username.isEmpty,
