@@ -67,7 +67,7 @@ else
   codesign --force --sign - "$app"
 fi
 codesign --verify --strict "$app"
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/InKCre"
+lipo "$app/Contents/MacOS/InKCre" -verify_arch arm64 x86_64
 
 staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
@@ -88,6 +88,6 @@ hdiutil verify -quiet "$dmg"
 printf 'App: %s\nVersion: %s\nArchitectures: %s\n' \
   "$PWD/$app" \
   "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" \
-  "$(lipo -archs "$app/Contents/MacOS/InKCre")"
+  "$(lipo "$app/Contents/MacOS/InKCre" -archs)"
 codesign --display --verbose=4 "$app"
 printf 'DMG: %s\nNotarization: %s\n' "$PWD/$dmg" "$notarization"
