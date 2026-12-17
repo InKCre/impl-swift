@@ -19,8 +19,14 @@ if [[ -n "${SIGNING_IDENTITY:-}" && -n "$development_identity" ]]; then
   exit 1
 fi
 
-swift build -c "$configuration" --arch arm64 --arch x86_64
-bin_path="$(swift build -c "$configuration" --arch arm64 --arch x86_64 --show-bin-path)"
+if [[ -n "${NOTARY_PROFILE:-}" && -z "${SIGNING_IDENTITY:-}" ]]; then
+  echo "Notarization requires SIGNING_IDENTITY." >&2
+  exit 1
+fi
+
+build_options=(-c "$configuration" --arch arm64 --arch x86_64)
+swift build "${build_options[@]}"
+bin_path="$(swift build "${build_options[@]}" --show-bin-path)"
 app="dist/InKCre.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
@@ -61,6 +67,7 @@ else
   codesign --force --sign - "$app"
 fi
 codesign --verify --strict "$app"
+lipo "$app/Contents/MacOS/InKCre" -verify_arch arm64 x86_64
 
 staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
@@ -69,9 +76,18 @@ ln -s /Applications "$staging/Applications"
 dmg="dist/InKCre-$version-universal.dmg"
 hdiutil create -quiet -volname InKCre -srcfolder "$staging" -format UDZO -ov "$dmg"
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then
-  [[ -n "${SIGNING_IDENTITY:-}" ]] || { echo "Notarization requires SIGNING_IDENTITY" >&2; exit 1; }
   xcrun notarytool submit "$dmg" --keychain-profile "$NOTARY_PROFILE" --wait
   xcrun stapler staple "$dmg"
+  xcrun stapler validate "$dmg"
+  notarization="validated stapled ticket"
+else
+  notarization="not requested"
 fi
-echo "$PWD/$app"
-echo "$PWD/$dmg"
+hdiutil verify -quiet "$dmg"
+
+printf 'App: %s\nVersion: %s\nArchitectures: %s\n' \
+  "$PWD/$app" \
+  "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" \
+  "$(lipo "$app/Contents/MacOS/InKCre" -archs)"
+codesign --display --verbose=4 "$app"
+printf 'DMG: %s\nNotarization: %s\n' "$PWD/$dmg" "$notarization"
