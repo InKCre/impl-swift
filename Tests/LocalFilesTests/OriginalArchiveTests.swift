@@ -4,10 +4,7 @@ import PeerCore
 import PostgresNIO
 import Testing
 
-@Test(
-    .enabled(
-        if: ProcessInfo.processInfo.environment["INKCRE_FILES_TEST_DATABASE"] != nil
-            && ProcessInfo.processInfo.environment["INKCRE_FILES_TEST_WEBDAV_ENDPOINT"] != nil))
+@Test(.enabled(if: ProcessInfo.processInfo.environment["INKCRE_ARCHIVE_ACCEPTANCE"] == "1"))
 func readsExplicitArchiveVersionsAfterTheOriginalIsRemoved() async throws {
     let env = ProcessInfo.processInfo.environment
     let password = try #require(env["INKCRE_FILES_TEST_PASSWORD"])

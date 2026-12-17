@@ -6,7 +6,7 @@
 
 使用当次任务独占、可弃置的开发数据库。先按[数据库运行纪律](https://github.com/InKCre/docs/blob/main/20-product-tdd/peer-database-runtime-contract.md)确认协议及运行角色。配置应和日常数据隔离，由测试入口读取。验收记录明确目标用例实际执行。
 
-运行[本地文件归档用例](../Tests/LocalFilesTests/OriginalArchiveTests.swift)时，通过 `INKCRE_FILES_TEST_DATABASE`、`INKCRE_FILES_TEST_PASSWORD`、`INKCRE_FILES_TEST_PORT`（默认 `55483`）连接测试数据库，另用 `INKCRE_FILES_TEST_WEBDAV_ENDPOINT`、`INKCRE_FILES_TEST_WEBDAV_USERNAME` 和 `INKCRE_FILES_TEST_WEBDAV_PASSWORD` 指定当次测试独占的可写 WebDAV 目录。用例写入合成对象，检查原件移除后仍可逐字节取回各版本。
+`bash scripts/check.sh` 执行格式检查和默认 SwiftPM 测试，结束时会提示真实验收未运行。运行 `bash scripts/check-archive.sh` 执行[本地文件归档验收](../Tests/LocalFilesTests/OriginalArchiveTests.swift)时，通过 `INKCRE_FILES_TEST_DATABASE`、`INKCRE_FILES_TEST_PASSWORD`、`INKCRE_FILES_TEST_PORT`（默认 `55483`）连接测试数据库，另用 `INKCRE_FILES_TEST_WEBDAV_ENDPOINT`、`INKCRE_FILES_TEST_WEBDAV_USERNAME` 和 `INKCRE_FILES_TEST_WEBDAV_PASSWORD` 指定当次测试独占的可写 WebDAV 目录。必填配置缺失会立即报错。验收写入合成对象，检查原件移除后仍可逐字节取回各版本，并要求结果中恰有一个实际通过的用例。验收使用的数据库和 WebDAV 目录应在任务结束后清理。
 
 ## 开发签名
 
@@ -14,4 +14,6 @@
 
 ## 发布打包
 
-发布后保留稳定的包身份和签名团队，使用户既有权限继续有效。保留[第三方许可和出处](../THIRD_PARTY_NOTICES.md)。从实际候选读取版本、签名和所含平台。公证、安装与各架构实机运行按各自观察记录。[组织发布纪律](https://github.com/InKCre/.github/blob/main/RELEASING.md)
+`bash scripts/build-app.sh` 构建应用和 DMG，输出从实际应用读取的版本、架构和签名信息。提交公证时须配置 `SIGNING_IDENTITY`、稳定的 `BUNDLE_ID` 与 `NOTARY_PROFILE`。入口验证 DMG 已附上有效公证票据后报告通过。默认构建报告未请求公证。
+
+发布后保留稳定的包身份和签名团队，使用户既有权限继续有效。保留[第三方许可和出处](../THIRD_PARTY_NOTICES.md)。安装与各架构实机运行各自记录实际结果。[组织发布纪律](https://github.com/InKCre/.github/blob/main/RELEASING.md)
