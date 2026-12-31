@@ -1,21 +1,19 @@
-# ![InKCre for Mac](.github/banner.svg)
+# InKCre for Mac
 
-**English** · [简体中文](README.zh-CN.md)　 [![GitHub Actions](https://github.com/InKCre/impl-swift/actions/workflows/ci.yml/badge.svg)](https://github.com/InKCre/impl-swift/actions/workflows/ci.yml)
+**English** · [简体中文](README.zh-CN.md)
 
-**InKCre for Mac** watches folders you choose and adds text from supported files to your [personal knowledge base](https://github.com/InKCre). Find an interview by a line you remember, even if you've forgotten the filename.
+**Make the files on your Mac searchable alongside everything else you've saved.**
 
-[Build the Mac app](docs/development.md#发布打包) · [Connect your Mac](docs/mac-app.md#连接信息库) · [Swift Core SDK](Packages/PeerCore/README.md) · [Contribute](docs/development.md)
+Choose the folders you want to include. The app reads the PDFs, Word documents, Markdown, Org, HTML and plain text files in them, adds their text to your [InKCre](https://github.com/InKCre) library, and keeps up as files change. The extracted text stays searchable even after you delete a file.
 
-## Find a file by what it says
+You can also save something without leaving what you are doing: selected text, a pasted snippet, a quick note or a screenshot. If you are offline, it is sent later.
 
-1. [Set up InKCre](https://inkcre.dev/self-hosted/) or use a deployment you have permission to access. Connect the Mac app and [choose a folder](docs/mac-app.md#本地文件扫描) with a few text files.
-2. Once indexing finishes, search for a phrase from one file in the [web app](https://github.com/InKCre/impl-ts) connected to the same knowledge base. Check its location and look up related email alongside it.
-3. **Need to keep the original?** Folder monitoring records text and location. While the file is still available, select writable WebDAV storage in its details and choose [Archive original](docs/mac-app.md#本地文件原件归档). You can save another copy from that archive later.
+## Before you start
 
-## Build with Swift
+- You need macOS 15 or later and an InKCre server. You can [start one with Docker](https://github.com/InKCre/impl-py#try-it-with-docker).
+- The app connects straight to the server's PostgreSQL database. If that is on another machine, the connection must use TLS.
+- There is no download yet, so you have to [build the app from source](docs/development.md).
+- Scanned PDFs and images are not turned into text.
+- Searching happens in the [web app](https://app.inkcre.dev) or through an AI assistant, not in this app.
 
-The [Mac app](Sources/InKCreApp) uses the [Swift Core SDK](Packages/PeerCore). Open the [standalone example](Examples/CoreConsumer) to see how another Swift project imports `PeerCore` without running the app.
-
-To contribute, check the [development guide](docs/development.md) and run `bash scripts/check.sh` for formatting and SwiftPM tests. Database acceptance uses a separate, disposable environment.
-
-[Mac app guide](docs/mac-app.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[Using the Mac app](docs/mac-app.md) · [Development](docs/development.md) · [PeerCore Swift library](Packages/PeerCore/README.md) · [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
