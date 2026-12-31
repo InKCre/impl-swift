@@ -1,18 +1,21 @@
-# InKCre for Mac
+# ![InKCre for Mac](.github/banner.svg)
 
-Bring files from your Mac into your [InKCre personal knowledge base](https://github.com/InKCre).
-The native macOS app watches folders you choose and collects text from supported files. You can also archive individual originals to WebDAV.
+**English** · [简体中文](README.zh-CN.md)　 [![GitHub Actions](https://github.com/InKCre/impl-swift/actions/workflows/ci.yml/badge.svg)](https://github.com/InKCre/impl-swift/actions/workflows/ci.yml)
 
-[Connect your Mac](docs/mac-app.md#连接信息库) · [Set up InKCre](https://inkcre.dev/self-hosted/) · [Swift Core SDK](Packages/PeerCore/README.md)
+**InKCre for Mac** watches folders you choose and adds text from supported files to your [personal knowledge base](https://github.com/InKCre). Find an interview by a line you remember, even if you've forgotten the filename.
 
-## 把本地文件用于下一次工作
+[Build the Mac app](docs/development.md#发布打包) · [Connect your Mac](docs/mac-app.md#连接信息库) · [Swift Core SDK](Packages/PeerCore/README.md) · [Contribute](docs/development.md)
 
-写一份新方案时，你还记得上次访谈里的一句话，却想不起文件名。先把访谈记录所在的目录加入[本地文件扫描](docs/mac-app.md#本地文件扫描)。正文进入索引后，在连接同一信息库的 [Web 应用](https://github.com/InKCre/impl-ts)里搜索那句话。你可以核对文件位置，也可以到同一处查当时收集的相关邮件。
+## Find a file by what it says
 
-**以后还要打开原件？** 目录监视保存正文和位置。要长期保留原文件，请在它仍能打开时，在文件详情里选择可写的 WebDAV 存储，点[「归档原件」](docs/mac-app.md#本地文件原件归档)。原件移走后，可以从已归档版本另存一份。
+1. [Set up InKCre](https://inkcre.dev/self-hosted/) or use a deployment you have permission to access. Connect the Mac app and [choose a folder](docs/mac-app.md#本地文件扫描) with a few text files.
+2. Once indexing finishes, search for a phrase from one file in the [web app](https://github.com/InKCre/impl-ts) connected to the same knowledge base. Check its location and look up related email alongside it.
+3. **Need to keep the original?** Folder monitoring records text and location. While the file is still available, select writable WebDAV storage in its details and choose [Archive original](docs/mac-app.md#本地文件原件归档). You can save another copy from that archive later.
 
-## Swift 开发
+## Build with Swift
 
-InKCre 的 Swift 实现包括 [Core SDK](Packages/PeerCore)（`PeerCore`）和基于它构建的 [macOS 应用](Sources/InKCreApp)。要在自己的 Swift 项目里使用 SDK，可以参考[独立接入示例](Examples/CoreConsumer)。
+The [Mac app](Sources/InKCreApp) uses the [Swift Core SDK](Packages/PeerCore). Open the [standalone example](Examples/CoreConsumer) to see how another Swift project imports `PeerCore` without running the app.
 
-[Mac 使用范围](docs/mac-app.md) · [维护与验收](docs/development.md) · [第三方许可](THIRD_PARTY_NOTICES.md)
+To contribute, check the [development guide](docs/development.md) and run `bash scripts/check.sh` for formatting and SwiftPM tests. Database acceptance uses a separate, disposable environment.
+
+[Mac app guide](docs/mac-app.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
